@@ -1,0 +1,17 @@
+.DS_Store
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+*.keystore
+*.jks
+.idea/
+*.pem
+*.key
+.orchbee-bridge/
+*.env
+.env*
