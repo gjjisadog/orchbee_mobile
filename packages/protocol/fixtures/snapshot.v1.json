@@ -1,0 +1,103 @@
+{
+  "sessionId": "00000000000000000000000000000001",
+  "revision": "36",
+  "cursor": {
+    "epoch": "00000000000000000000000000000002",
+    "sequence": "9007199254740993"
+  },
+  "agents": [
+    {
+      "terminalId": "0000000000000000000000000000000a",
+      "presentationId": "00000000000000000000000000000014",
+      "panelId": "0000000000000000000000000000001e",
+      "name": null,
+      "provider": "sample",
+      "status": "unknown",
+      "sequence": null
+    },
+    {
+      "terminalId": "0000000000000000000000000000000b",
+      "presentationId": "00000000000000000000000000000015",
+      "panelId": "0000000000000000000000000000001e",
+      "name": "Agent 1",
+      "provider": "sample",
+      "status": "working",
+      "sequence": "1"
+    },
+    {
+      "terminalId": "0000000000000000000000000000000c",
+      "presentationId": "00000000000000000000000000000016",
+      "panelId": "0000000000000000000000000000001f",
+      "name": "Agent 2",
+      "provider": "sample",
+      "status": "blocked",
+      "sequence": "2"
+    },
+    {
+      "terminalId": "0000000000000000000000000000000d",
+      "presentationId": "00000000000000000000000000000017",
+      "panelId": "0000000000000000000000000000001f",
+      "name": "Agent 3",
+      "provider": "sample",
+      "status": "done",
+      "sequence": "3"
+    }
+  ],
+  "workspaces": [
+    {
+      "workspaceId": "00000000000000000000000000000003",
+      "label": "示例",
+      "tabs": [
+        {
+          "tabId": "00000000000000000000000000000004",
+          "label": "测试",
+          "root": {
+            "kind": "split",
+            "orientation": "horizontal",
+            "children": [
+              {
+                "kind": "panel",
+                "panelId": "0000000000000000000000000000001e",
+                "terminals": [
+                  {
+                    "terminalId": "0000000000000000000000000000000a",
+                    "presentationId": "00000000000000000000000000000014"
+                  },
+                  {
+                    "terminalId": "0000000000000000000000000000000b",
+                    "presentationId": "00000000000000000000000000000015"
+                  }
+                ]
+              },
+              {
+                "kind": "split",
+                "orientation": "vertical",
+                "children": [
+                  {
+                    "kind": "panel",
+                    "panelId": "0000000000000000000000000000001f",
+                    "terminals": [
+                      {
+                        "terminalId": "0000000000000000000000000000000c",
+                        "presentationId": "00000000000000000000000000000016"
+                      },
+                      {
+                        "terminalId": "0000000000000000000000000000000d",
+                        "presentationId": "00000000000000000000000000000017"
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "panel",
+                    "panelId": "00000000000000000000000000000020",
+                    "terminals": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

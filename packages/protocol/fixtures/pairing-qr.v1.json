@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "origin": "https://bridge.example.invalid:8443",
+  "code": "AAECAwQFBgcICQoLDA0ODw",
+  "spkiSha256": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "expiresAt": "2030-01-01T00:02:00Z"
+}

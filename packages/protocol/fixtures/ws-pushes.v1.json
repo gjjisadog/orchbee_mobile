@@ -1,0 +1,87 @@
+[
+  {
+    "type": "hello",
+    "v": 1,
+    "connectionId": "c1",
+    "sessionId": "00000000000000000000000000000001",
+    "heartbeatMs": 15000,
+    "maxStreams": 4
+  },
+  {
+    "type": "ack",
+    "rid": "1"
+  },
+  {
+    "type": "event",
+    "cursor": {
+      "epoch": "00000000000000000000000000000002",
+      "sequence": "9007199254740994"
+    },
+    "name": "panel.output_changed",
+    "workspaceId": "00000000000000000000000000000003",
+    "panelId": "0000000000000000000000000000001e"
+  },
+  {
+    "type": "term.opened",
+    "sid": "s1",
+    "streamId": "view1",
+    "mode": "observe"
+  },
+  {
+    "type": "term.frame",
+    "sid": "s1",
+    "streamId": "view1",
+    "screen": {
+      "encoding": "ansi",
+      "full": true,
+      "sequence": "1",
+      "generation": "2",
+      "revision": "1037",
+      "width": 120,
+      "height": 40,
+      "bytes": "G1sySg==",
+      "sourceWidth": 80,
+      "sourceHeight": 24
+    }
+  },
+  {
+    "type": "term.history",
+    "sid": "s1",
+    "streamId": "view1",
+    "screen": {
+      "encoding": "ansi",
+      "full": true,
+      "sequence": "1",
+      "generation": "2",
+      "revision": "1037",
+      "width": 120,
+      "height": 40,
+      "bytes": "G1sySg==",
+      "startRow": "0",
+      "totalRows": "40"
+    }
+  },
+  {
+    "type": "term.reset",
+    "sid": "s1",
+    "streamId": "view1",
+    "reason": "store-reset"
+  },
+  {
+    "type": "error",
+    "rid": "4",
+    "code": "PARTIAL",
+    "delivery": "partial",
+    "acceptedBytes": 3
+  },
+  {
+    "type": "term.closed",
+    "sid": "s1",
+    "streamId": "view1",
+    "reason": "timeout"
+  },
+  {
+    "type": "events.gap",
+    "reason": "history-lost"
+  }
+]

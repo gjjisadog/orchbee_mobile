@@ -1,0 +1,6 @@
+{"schema":"orchbee.terminal.stream","version":1,"kind":"opened","result":{"width":120,"height":40,"mode":"control","controllerId":"00000000000000000000000000000032"},"source":{"attachmentId":"00000000000000000000000000000033","hostEpoch":"00000000000000000000000000000034","revision":"36","sessionId":"00000000000000000000000000000001","terminalId":"0000000000000000000000000000000a","viewerId":"00000000000000000000000000000035","workerId":"0000000000000000000000000000002a"}}
+{"schema":"orchbee.terminal.stream","version":1,"kind":"frame","result":{"encoding":"ansi","full":true,"sequence":"1","generation":"2","revision":"1037","width":120,"height":40,"bytes":"G1sySg==","sourceWidth":80,"sourceHeight":24}}
+{"schema":"orchbee.terminal.stream","version":1,"kind":"control","result":{"ordinal":"1","operation":"input","outcome":{"kind":"input-accepted","acceptedBytes":1}}}
+{"schema":"orchbee.terminal.stream","version":1,"kind":"history","result":{"encoding":"ansi","full":true,"sequence":"1","generation":"2","revision":"1037","width":120,"height":40,"bytes":"G1sySg==","startRow":"0","totalRows":"40"}}
+{"schema":"orchbee.terminal.stream","version":1,"kind":"reset","result":{"reason":"store-reset"}}
+{"schema":"orchbee.terminal.stream","version":1,"kind":"closed","result":{"cleanup":"detached","reason":"released"}}

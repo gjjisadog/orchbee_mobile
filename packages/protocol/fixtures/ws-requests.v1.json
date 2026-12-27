@@ -1,0 +1,73 @@
+[
+  {
+    "rid": "1",
+    "type": "events.sub",
+    "sessionId": "00000000000000000000000000000001",
+    "after": {
+      "epoch": "00000000000000000000000000000002",
+      "sequence": "9007199254740993"
+    }
+  },
+  {
+    "rid": "2",
+    "type": "term.sub",
+    "sid": "s1",
+    "terminalId": "0000000000000000000000000000000a",
+    "cols": 120,
+    "rows": 40
+  },
+  {
+    "rid": "3",
+    "type": "term.acquire",
+    "sid": "s1",
+    "takeover": false
+  },
+  {
+    "rid": "4",
+    "type": "term.input",
+    "sid": "s1",
+    "lease": "lease1",
+    "n": "1",
+    "text": "你好🌍"
+  },
+  {
+    "rid": "5",
+    "type": "term.key",
+    "sid": "s1",
+    "lease": "lease1",
+    "n": "2",
+    "key": "enter"
+  },
+  {
+    "rid": "6",
+    "type": "term.resize",
+    "sid": "s1",
+    "lease": "lease1",
+    "n": "3",
+    "cols": 120,
+    "rows": 40
+  },
+  {
+    "rid": "7",
+    "type": "term.scroll",
+    "sid": "s1",
+    "lease": "lease1",
+    "n": "4",
+    "lines": 3,
+    "direction": "up"
+  },
+  {
+    "rid": "8",
+    "type": "term.release",
+    "sid": "s1"
+  },
+  {
+    "rid": "9",
+    "type": "term.unsub",
+    "sid": "s1"
+  },
+  {
+    "rid": "10",
+    "type": "events.unsub"
+  }
+]

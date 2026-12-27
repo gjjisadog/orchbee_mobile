@@ -1,0 +1,127 @@
+[
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "1",
+    "type": "init",
+    "payload": {
+      "cols": 120,
+      "rows": 40,
+      "fontSp": 14,
+      "theme": "dark"
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "2",
+    "type": "ready",
+    "payload": {}
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "3",
+    "type": "grid",
+    "payload": {
+      "cols": 120,
+      "rows": 40
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "4",
+    "type": "style",
+    "payload": {
+      "fontSp": 14,
+      "theme": "dark"
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "5",
+    "type": "screen",
+    "payload": {
+      "streamId": "view1",
+      "screen": {
+        "encoding": "ansi",
+        "full": true,
+        "sequence": "1",
+        "generation": "2",
+        "revision": "1037",
+        "width": 120,
+        "height": 40,
+        "bytes": "G1sySg==",
+        "sourceWidth": 80,
+        "sourceHeight": 24
+      }
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "6",
+    "type": "rendered",
+    "payload": {
+      "streamId": "view1",
+      "sequence": "1"
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "7",
+    "type": "mode",
+    "payload": {
+      "readOnly": false
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "8",
+    "type": "input",
+    "payload": {
+      "text": "测试"
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "9",
+    "type": "scroll",
+    "payload": {
+      "lines": 3,
+      "direction": "up"
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "10",
+    "type": "selection",
+    "payload": {
+      "text": "样例"
+    }
+  },
+  {
+    "v": 1,
+    "viewId": "left",
+    "epoch": "3",
+    "seq": "11",
+    "type": "reset",
+    "payload": {}
+  }
+]
