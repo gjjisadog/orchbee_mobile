@@ -6,6 +6,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontFamily
+import com.orchbee.mobile.ui.theme.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.unit.dp
 import com.orchbee.mobile.protocol.*
@@ -14,11 +17,12 @@ import com.orchbee.mobile.state.*
 @Composable
 fun Confirm(title: String, message: String, cancel: () -> Unit, action: (() -> Unit)?) {
     val focus = remember { FocusRequester() }
-    AlertDialog(onDismissRequest = cancel, title = { Text(title) },
+    AlertDialog(onDismissRequest = cancel, shape = overlay, containerColor = colors.surfaceOverlay, title = { Text(title) },
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { if (action != null) TextButton(action) { Text(title) } },
+        confirmButton = { if (action != null) Button(action, shape = inset,
+            colors = ButtonDefaults.buttonColors(colors.blocked, if (colors.dark) colors.brandOnAccent else colors.surfaceRaised)) { Text(title) } },
         dismissButton = {
-            TextButton(cancel, Modifier.focusRequester(focus)) { Text("取消") }
+            OutlinedButton(cancel, Modifier.focusRequester(focus), shape = inset, colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)) { Text("取消") }
             LaunchedEffect(Unit) { focus.requestFocus() }
         })
 }
@@ -31,27 +35,44 @@ fun AgentDetailSheet(vm: WorkbenchViewModel, agent: AgentV1) {
     var reply by remember(agent) { mutableStateOf("") }
     var confirm by remember(agent) { mutableStateOf<Approval?>(null) }
     val valid = b.canWrite && !vm.working && vm.result == null && agent in b.snapshot?.agents.orEmpty()
-    ModalBottomSheet(onDismissRequest = vm::dismiss) {
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text("$name · ${agent.status} · ${agent.terminalId.takeLast(8)}", style = MaterialTheme.typography.titleLarge)
-            if (agent.status == Status.blocked) {
-                val read = vm.context
-                if (read != null) {
-                    SelectionContainer { Text(read.text) }
-                    if (read.truncated) Text("内容已截断，仅可在终端处理")
-                    if (valid) Row {
-                        for (action in ApprovalParser.actions(agent, read))
-                            TextButton({ confirm = action }) { Text(action.label) }
-                    }
-                } else if (vm.result == null) Text(if (b.online) "读取问题中…" else "已过期")
-            } else {
-                OutlinedTextField(reply, { reply = it }, label = { Text("完整提示") }, enabled = valid)
-                Button({ vm.submit(agent, text = reply) }, enabled = valid && reply.isNotBlank() &&
-                    reply.toByteArray().size <= 16384) { Text("发送给 $name") }
+    ModalBottomSheet(onDismissRequest = vm::dismiss, containerColor = colors.surfaceOverlay, shape = overlay) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Dot(colors.status(agent.status), agent.status.label)
+                Line(name, Modifier.weight(1f), true)
+                Badge(agent.provider)
+                Badge(agent.terminalId.takeLast(8))
             }
-            if (vm.working) Text("正在核实并提交…")
-            vm.result?.let { Text(it) }
-            TextButton({ vm.dismiss(); b.open(agent.terminalId) }, enabled = !vm.working && agent.terminalId in b.workspace) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (agent.status == Status.blocked) {
+                    val read = vm.context
+                    if (read != null) {
+                        SelectionContainer {
+                            Text(read.text, Modifier.fillMaxWidth().heightIn(max = 280.dp)
+                                .background(colors.surfaceCanvas, inset).border(1.dp, colors.borderDefault, inset)
+                                .verticalScroll(rememberScrollState()).padding(12.dp), fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (read.truncated) Text("内容已截断，仅可在终端处理")
+                        if (valid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (action in ApprovalParser.actions(agent, read)) {
+                                if (action.keys == listOf(Key.esc)) OutlinedButton({ confirm = action }, shape = inset,
+                                    border = BorderStroke(1.dp, colors.error)) { Text(action.label, color = colors.error) }
+                                else Button({ confirm = action }, shape = inset) { Text(action.label) }
+                            }
+                        }
+                    } else if (vm.result == null) Text(if (b.online) "读取问题中…" else "已过期")
+                } else {
+                    OutlinedTextField(reply, { reply = it }, label = { Text("完整提示") }, enabled = valid)
+                    Button({ vm.submit(agent, text = reply) }, shape = inset, enabled = valid && reply.isNotBlank() &&
+                        reply.toByteArray().size <= 16384) { Text("发送给 $name") }
+                }
+                if (vm.working) Text("正在核实并提交…")
+                vm.result?.let { Text(it) }
+            }
+            OutlinedButton({ vm.dismiss(); b.open(agent.terminalId) }, Modifier.fillMaxWidth(), shape = inset,
+                enabled = !vm.working && agent.terminalId in b.workspace) {
                 Text("打开终端处理")
             }
         }
@@ -90,7 +111,7 @@ fun WorkbenchDialog(vm: WorkbenchViewModel, dialog: Dialog) {
             var value by remember(dialog) { mutableStateOf(if (dialog.agent) "codex" else "") }
             var direction by remember { mutableStateOf(Direction.right) }
             val panel = dialog.kind == CollectionKind.panels && !dialog.agent
-            AlertDialog(cancel, title = { Text(when {
+            AlertDialog(cancel, shape = overlay, containerColor = colors.surfaceOverlay, title = { Text(when {
                 dialog.agent -> "启动 Agent"
                 panel -> "拆分面板"
                 dialog.kind == CollectionKind.tabs -> "新建 Tab"
@@ -110,9 +131,9 @@ fun WorkbenchDialog(vm: WorkbenchViewModel, dialog: Dialog) {
                     }
                 }
             }, confirmButton = {
-                TextButton({ cancel(); vm.create(dialog, value, direction) },
+                Button({ cancel(); vm.create(dialog, value, direction) }, shape = inset,
                     enabled = b.canManage && !vm.working && (panel || value.isNotBlank())) { Text("确认") }
-            }, dismissButton = { TextButton(cancel) { Text("取消") } })
+            }, dismissButton = { OutlinedButton(cancel, shape = inset) { Text("取消", color = colors.textPrimary) } })
         }
     }
 }

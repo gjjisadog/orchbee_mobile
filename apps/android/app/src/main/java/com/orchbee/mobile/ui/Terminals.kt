@@ -7,6 +7,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.ui.text.font.FontFamily
+import com.orchbee.mobile.ui.theme.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.*
@@ -66,7 +72,7 @@ fun FlexModeScreen(vm: WorkbenchViewModel, layout: Layout) {
         Column((if (flex) Modifier.height(layout.after.dp) else Modifier).verticalScroll(rememberScrollState())) {
             if (flex && layout.after >= 160) Text("活动目标 · ${b.active.terminalId?.takeLast(8)} · ${b.connectionState}")
             Editor(vm, layout.compact || layout.after < 220, layout.after < 192)
-            b.notice?.let { Text(it) }
+            b.notice?.let { Notice(it) { b.notice = null } }
         }
     }
 }
@@ -98,40 +104,65 @@ private fun TerminalPane(vm: WorkbenchViewModel, slot: PaneSlot, modifier: Modif
             if (b.activePane == slot && b.active.leaseId == p.leaseId) grid?.let(b::resize)
         }
     }
-    val border = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    Column(modifier.fillMaxWidth().border(if (active) 2.dp else 1.dp, border).padding(2.dp)) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton({ b.select(slot) }) { Text(if (active) "活动栏" else "激活") }
-            Text(if (p.stale) "已过期 · ${p.controlState.label}" else p.controlState.label,
-                style = MaterialTheme.typography.labelMedium)
-            if (active && p.controlState in listOf(ControlState.REQUESTING, ControlState.CONTROLLING))
-                TextButton({ b.release() }) { Text("释放") }
-            else if (active) TextButton({ focus.requestFocus(); b.acquire() }, enabled = supported && b.canWrite && !p.stale && !p.viewingHistory &&
-                p.controlState == ControlState.READ_ONLY && !vm.working) { Text("申请控制") }
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("${target.takeLast(8)} · ${p.sourceWidth}×${p.sourceHeight} · ${b.connectionState}")
-                if (p.viewingHistory && supported) TextButton({ b.history(slot, null) }) { Text("回到实时") }
-                else TextButton({
-                    if (p.writable) scroll(ViewScroll(ScrollDirection.up, 12)) else vm.history(slot)
-                }, enabled = b.online && !p.stale) { Text("历史") }
-                TextButton({ b.zoom(-1) }) { Text("−") }
-                Text("${b.fontSp} sp")
-                TextButton({ b.zoom(1) }) { Text("+") }
-                TextButton({ b.sync(!p.syncRemoteSize) }, enabled = active && b.writable) {
-                    Text("同步远端尺寸 · " + if (p.syncRemoteSize) "开" else "关")
+    val border = if (active) colors.brandAccent else colors.borderSubtle
+    var menu by remember(p.sid) { mutableStateOf(false) }
+    val controlling = p.controlState == ControlState.CONTROLLING
+    val name = b.snapshot?.agents?.find { it.terminalId == target }?.name ?: target.takeLast(8)
+    val size = "${p.sourceWidth}×${p.sourceHeight}"
+    Column(modifier.fillMaxWidth().clip(inset).border(if (active) 1.5.dp else 1.dp, border, inset).padding(2.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().background(colors.surfaceSubtle)) {
+            val showSize = maxWidth >= 340.dp && selection.isEmpty() && !p.viewingHistory || maxWidth >= 460.dp
+            Row(Modifier.height(39.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.weight(1f).fillMaxHeight().clickable { b.select(slot) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Dot(if (active) colors.brandAccent else colors.idle, if (active) "活动栏" else "激活此栏")
+                    Line(name, Modifier.weight(1f), active)
+                    if (showSize) Badge(size)
+                    Badge(if (p.stale) "已失联" else p.controlState.label, when {
+                        p.stale -> colors.error
+                        controlling -> colors.brandAccent
+                        else -> colors.textSecondary
+                    }, controlling && !p.stale)
                 }
-                if (selection.isNotEmpty()) TextButton({
-                    clipboard.setText(AnnotatedString(selection)); selection = ""
-                }) { Text("复制选区") }
-                TextButton(b::back) { Text("看板") }
+                if (active && (controlling || p.controlState == ControlState.REQUESTING))
+                    PanelButton("释放", highlighted = true) { b.release() }
+                else if (active) PanelButton("控制", enabled = supported && b.canWrite && !p.stale &&
+                    !p.viewingHistory && p.controlState == ControlState.READ_ONLY && !vm.working) {
+                    focus.requestFocus()
+                    b.acquire()
+                }
+                if (selection.isNotEmpty()) PanelButton("复制", highlighted = true) {
+                    clipboard.setText(AnnotatedString(selection))
+                    selection = ""
+                }
+                if (p.viewingHistory && supported) PanelButton("实时") { b.history(slot, null) }
+                Box {
+                    Tool(Icons.Outlined.MoreHoriz, "终端菜单") { menu = true }
+                    DropdownMenu(menu, { menu = false }, containerColor = colors.surfaceOverlay) {
+                        if (!showSize) DropdownMenuItem({ Text("$name · $size") }, { menu = false; b.select(slot) })
+                        if (!p.viewingHistory) DropdownMenuItem({ Text("查看历史") }, {
+                            menu = false
+                            if (p.writable) scroll(ViewScroll(ScrollDirection.up, 12)) else vm.history(slot)
+                        }, enabled = b.online && !p.stale)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ b.zoom(-1) }) { Text("−") }
+                            Badge("${b.fontSp}sp")
+                            TextButton({ b.zoom(1) }) { Text("+") }
+                        }
+                        DropdownMenuItem({ Text("同步远端尺寸") }, { b.sync(!p.syncRemoteSize) },
+                            trailingIcon = { Switch(p.syncRemoteSize, null, enabled = active && b.writable) },
+                            enabled = active && b.writable)
+                        DropdownMenuItem({ Text("返回看板") }, { menu = false; b.back() })
+                    }
+                }
             }
         }
+        HorizontalDivider()
         if (p.pendingWriteUnknown) Text("上次输入结果未知，请核实", color = MaterialTheme.colorScheme.error)
         if (p.viewingHistory) {
-            if (supported) TextButton({ b.history(slot, null) }) { Text("回到实时") }
-            else Text("安全通道不可用，仅可读取文本")
-            SelectionContainer { Text(p.historyText.orEmpty(), Modifier.verticalScroll(rememberScrollState())) }
+            if (!supported) Text("安全通道不可用，仅可读取文本")
+            SelectionContainer { Text(p.historyText.orEmpty(), Modifier.verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace) }
         } else key(slot, p.sid) {
             val surface = Modifier.fillMaxSize().focusRequester(focus)
                 .onFocusChanged { if (active && !it.isFocused) b.modifiers() }
@@ -190,5 +221,17 @@ private fun TerminalPane(vm: WorkbenchViewModel, slot: PaneSlot, modifier: Modif
             warned = true
             if (b.activePane == slot && b.active.leaseId == p.leaseId) b.scroll(event.direction, event.lines)
         }
+    }
+}
+
+@Composable
+private fun PanelButton(label: String, enabled: Boolean = true, highlighted: Boolean = false, click: () -> Unit) {
+    OutlinedButton(click, Modifier.widthIn(min = 44.dp).height(32.dp), enabled = enabled, shape = cap,
+        border = BorderStroke(1.dp, if (highlighted) colors.brandAccent else colors.borderStrong),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (highlighted) colors.brandAccent else colors.surfaceRaised,
+            contentColor = if (highlighted) colors.brandOnAccent else colors.textPrimary),
+        contentPadding = PaddingValues(horizontal = 6.dp)) {
+        Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
     }
 }

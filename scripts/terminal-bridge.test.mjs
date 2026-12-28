@@ -7,9 +7,9 @@ test("terminal accepts only current messages, coalesces frames and never echoes 
   const source = readFileSync(new URL("../apps/android/app/src/main/assets/terminal/terminal-bridge.js", import.meta.url), "utf8");
   const fixtures = JSON.parse(readFileSync(new URL("../packages/protocol/fixtures/webview-bridge.v1.json", import.meta.url)));
   const messages = [], writes = [];
-  let receive, onKey;
+  let receive, onKey, options;
   class Terminal {
-    options = {};
+    constructor() { this.options = options = {}; }
     parser = { registerOscHandler() {} };
     open() {}
     resize() {}
@@ -36,6 +36,12 @@ test("terminal accepts only current messages, coalesces frames and never echoes 
   for (const invalid of [{width:4097}, {height:0}, {bytes:"!"}, {full:false}])
     receive({...screen, payload:{...screen.payload, screen:{...screen.payload.screen,...invalid}}});
   assert.equal(writes.length, 0);
+  assert.equal(options.theme.background, "#1E1E1E");
+  assert.equal(options.theme.cursor, "#FFD236");
+  receive({...fixtures[3], payload:{fontSp:13, theme:"light"}});
+  assert.equal(options.theme.background, "#FCFCFC");
+  assert.equal(options.theme.cursor, "#0D6A7D");
+  assert.equal(options.fontSize, 13);
   for (const seq of ["5", "6", "7"]) {
     const bytes = btoa("\x1b]52;c;YQ==\x07\x1b[6n" + seq);
     receive({...screen, seq, payload:{...screen.payload, screen:{...screen.payload.screen, sequence:seq, bytes}}});

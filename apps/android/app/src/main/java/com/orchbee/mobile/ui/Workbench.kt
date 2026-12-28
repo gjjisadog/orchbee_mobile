@@ -1,6 +1,16 @@
 package com.orchbee.mobile.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
+import com.orchbee.mobile.ui.theme.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
@@ -23,7 +33,7 @@ import java.text.DateFormat
 import java.util.Date
 import kotlin.math.*
 
-private fun time(ms: Long) = if (ms == 0L) "未同步" else DateFormat.getTimeInstance().format(Date(ms))
+private fun time(ms: Long) = if (ms == 0L) "未同步" else DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms))
 
 @Composable
 fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchViewModel, activity: ComponentActivity) {
@@ -64,7 +74,7 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
             val end = if (horizontal != null) r.bottom - origin.y else r.right - origin.x
             Hinge(floor(start / density).toInt(), ceil(end / density).toInt(), horizontal != null)
         }
-        val sidebar = if (b.tree && b.terminalVisible) 232 else 0
+        val sidebar = if (b.tree && b.terminalVisible) 248 else 0
         val layout = FoldableLayoutCalculator.calculate(maxWidth.value.toInt(), maxHeight.value.toInt(), sidebar, hinge)
         val canSplit = FoldableLayoutCalculator.calculate(maxWidth.value.toInt(), maxHeight.value.toInt(), 0, hinge).dualPaneAllowed
         val vertical = hinge != null && horizontal == null
@@ -100,7 +110,7 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
             }
             expanded && b.terminalVisible -> Row {
                 if (sidebar > 0) Navigation(vm, canSplit, Modifier.width(sidebar.dp))
-                ExpandedWorkbenchScreen(vm, dual, null, 8, header)
+                ExpandedWorkbenchScreen(vm, dual, null, 6, header)
             }
             else -> Column {
                 header()
@@ -120,23 +130,48 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
     }
     var settings by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<String?>(null) }
-    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    var appearance by remember { mutableStateOf(false) }
+    val choose = LocalSetAppearance.current
+    val host = remember(credentials.origin) { android.net.Uri.parse(credentials.origin).host.orEmpty() }
+    Row(Modifier.fillMaxWidth().height(47.dp).background(colors.surfaceSubtle),
+        verticalAlignment = Alignment.CenterVertically) {
         if (b.terminalVisible) {
-            TextButton(b::back) { Text("看板") }
-            if (expanded) TextButton({ b.tree = !b.tree }) { Text(if (b.tree) "收起树" else "导航树") }
-            if (dualAllowed && b.rightPane.terminalId != null)
-                TextButton({ b.dual = !b.dual }) { Text(if (b.dual) "单栏" else "双栏") }
+            Tool(Icons.AutoMirrored.Outlined.ArrowBack, "看板", click = b::back)
+            if (expanded) Tool(if (b.tree) Icons.AutoMirrored.Outlined.ViewSidebar else Icons.Outlined.Menu,
+                if (b.tree) "收起树" else "导航树") { b.tree = !b.tree }
         }
-        Column(Modifier.padding(horizontal = 8.dp)) {
-            Text(credentials.origin.removePrefix("https://"), style = MaterialTheme.typography.titleSmall)
-            Text("● ${b.connectionState} · ${time(b.lastSyncAt)}", style = MaterialTheme.typography.labelSmall,
-                color = if (b.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+        OrchbeeMark(Modifier.padding(horizontal = 6.dp).size(20.dp))
+        Column(Modifier.weight(1f)) {
+            Line(if (host.all { it.isDigit() || it == '.' }) host else host.substringBefore('.'), bold = true)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                when (b.connectionState) {
+                    ConnectionState.CONNECTED -> Dot(colors.done, "在线")
+                    ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> Dot(colors.blocked, "连接中")
+                    else -> Dot(colors.error, "离线")
+                }
+                Text(time(b.lastSyncAt), style = MaterialTheme.typography.labelSmall, color = colors.textMuted, maxLines = 1)
+            }
         }
-        TextButton(vm::refresh, enabled = b.online) { Text("刷新") }
-        TextButton({ b.dialog = NewResourceDialog() }, enabled = b.canManage && !vm.working) { Text("新建") }
+        if (b.terminalVisible && expanded && dualAllowed && b.rightPane.terminalId != null)
+            Tool(if (b.dual) Icons.Outlined.Splitscreen else Icons.Outlined.ViewColumn,
+                if (b.dual) "单栏" else "双栏") { b.dual = !b.dual }
+        Tool(Icons.Outlined.Add, "新建", b.canManage && !vm.working) { b.dialog = NewResourceDialog() }
+        Tool(Icons.Outlined.Refresh, "刷新", b.online, vm::refresh)
         Box {
-            TextButton({ settings = true }) { Text("设置") }
-            DropdownMenu(settings, { settings = false }) {
+            Tool(Icons.Outlined.Settings, "设置") { settings = true }
+            DropdownMenu(settings, { settings = false; appearance = false }, containerColor = colors.surfaceOverlay) {
+                DropdownMenuItem({ Text("外观主题") }, { appearance = !appearance },
+                    trailingIcon = { Text(LocalAppearance.current.label, color = colors.textSecondary) })
+                if (appearance) for (mode in Appearance.entries) {
+                    DropdownMenuItem({ Text(mode.label) }, {
+                        choose(mode)
+                        settings = false
+                        appearance = false
+                    }, leadingIcon = {
+                        if (mode == LocalAppearance.current) Icon(Icons.Outlined.Check, "当前主题")
+                    })
+                }
+                HorizontalDivider()
                 DropdownMenuItem({ Text("后台持续监看") }, {
                     settings = false
                     if (!vm.watching && android.os.Build.VERSION.SDK_INT >= 33)
@@ -160,9 +195,9 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
             }
         }
     }
+    HorizontalDivider()
     (b.notice ?: home.notice)?.let { msg ->
-        Text(msg, Modifier.clickable { b.notice = null; home.notice = null }.padding(horizontal = 8.dp),
-            color = MaterialTheme.colorScheme.error, maxLines = 2)
+        Notice(msg) { b.notice = null; home.notice = null }
     }
     confirmation?.let { title ->
         Confirm(title, if (home.connected || title == "撤销配对") "之后需要重新配对" else "Mac 授权仍然有效，请另行撤销",
@@ -175,30 +210,96 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
 }
 
 @Composable
+internal fun Tool(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit) {
+    IconButton(click, Modifier.size(40.dp), enabled) {
+        Icon(icon, label, Modifier.size(20.dp))
+    }
+}
+
+@Composable
+internal fun Line(text: String, modifier: Modifier = Modifier, bold: Boolean = false) {
+    Text(text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+}
+
+@Composable
+internal fun Notice(message: String, close: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(colors.surfaceRaised).stripe(colors.error),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(message, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        Tool(Icons.Outlined.Close, "关闭提示", click = close)
+    }
+}
+
+private fun Modifier.stripe(color: androidx.compose.ui.graphics.Color, width: Int = 3) = drawBehind {
+    drawRect(color, size = androidx.compose.ui.geometry.Size(width.dp.toPx(), size.height))
+}
+
+internal val Status.label get() = when (this) {
+    Status.blocked -> "等待确认"
+    Status.working -> "运行中"
+    Status.done -> "已完成"
+    Status.error -> "出错"
+    Status.idle -> "空闲"
+    Status.unknown -> "未知"
+}
+
+@Composable
 fun OuterDashboardScreen(vm: WorkbenchViewModel, dualAllowed: Boolean) {
     val b = vm.board
+    val agents = b.snapshot?.agents.orEmpty()
     var nav by remember { mutableStateOf(false) }
-    Row {
-        TextButton({ nav = false }) { Text("Agent · ${b.snapshot?.agents.orEmpty().size}") }
-        TextButton({ nav = true }) { Text("工作区 · ${b.snapshot?.workspaces.orEmpty().size}") }
+    Box(Modifier.padding(10.dp)) {
+        Segments(listOf("Agents · ${agents.size}", "Workspaces · ${b.snapshot?.workspaces.orEmpty().size}"),
+            if (nav) 1 else 0) { nav = it == 1 }
     }
     if (nav) Navigation(vm, dualAllowed, Modifier.fillMaxWidth())
-    else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val agents = b.snapshot?.agents.orEmpty()
-        if (agents.isEmpty()) item { Text(if (b.online) "暂无 Agent，可从工作区打开终端" else "等待同步…") }
+    else if (agents.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.background(colors.surfaceRaised, card).border(1.dp, colors.borderSubtle, card).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Outlined.Terminal, null, Modifier.size(32.dp), colors.textMuted)
+            Text(if (b.online) "暂无 Agent" else "等待同步…")
+            Button({ nav = true }, shape = inset) { Text("浏览工作区") }
+        }
+    } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (status in statusOrder) {
             val group = agents.filter { it.status == status }.sortedByDescending { b.changedAt[it.terminalId] }
-            if (group.isNotEmpty()) item { Text("$status · ${group.size}", style = MaterialTheme.typography.titleMedium) }
-            items(group) { a ->
-                Card(onClick = { vm.inspect(a) }, Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("${b.workspace[a.terminalId]} / ${a.name ?: a.terminalId.takeLast(8)} · ${a.provider}")
-                        Text("${a.status} · ${time(b.changedAt[a.terminalId] ?: 0)}" + if (!b.online) " · 已过期" else "",
-                            color = if (status in listOf(Status.error, Status.blocked)) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.primary)
-                    }
+            if (group.isNotEmpty()) item {
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Dot(colors.status(status))
+                    Text(status.label, style = MaterialTheme.typography.labelLarge)
+                    Badge(group.size.toString())
                 }
             }
+            items(group) { a -> AgentStatusCard(vm, a) }
+        }
+    }
+}
+
+@Composable
+private fun AgentStatusCard(vm: WorkbenchViewModel, a: AgentV1) {
+    val b = vm.board
+    val tint = colors.status(a.status)
+    val urgent = a.status == Status.blocked || a.status == Status.error
+    Column(Modifier.fillMaxWidth().clip(card).background(colors.surfaceRaised)
+        .border(1.dp, if (urgent) tint.copy(alpha = .35f) else colors.borderSubtle, card)
+        .then(if (urgent) Modifier.stripe(tint) else Modifier)
+        .clickable { vm.inspect(a) }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Dot(tint)
+            Line(a.name ?: a.terminalId.takeLast(8), Modifier.weight(1f), true)
+            Badge(a.provider)
+            Text(time(b.changedAt[a.terminalId] ?: 0), style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+            Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), colors.textMuted)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(b.workspace[a.terminalId].orEmpty(), Modifier.weight(1f), color = colors.textSecondary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(a.terminalId.takeLast(8), fontFamily = FontFamily.Monospace, color = colors.textMuted,
+                style = MaterialTheme.typography.labelSmall)
+            if (!b.online) Badge("已过期")
+            Badge(a.status.label, if (a.status == Status.idle) colors.textSecondary else tint)
         }
     }
 }
@@ -209,12 +310,21 @@ private fun Navigation(vm: WorkbenchViewModel, dual: Boolean, modifier: Modifier
     var hidden by remember { mutableStateOf(emptySet<String>()) }
     @Composable fun branch(label: String, kind: CollectionKind, id: String, indent: Int) {
         var menu by remember(id) { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(start = indent.dp)) {
-            TextButton({ hidden = if (id in hidden) hidden - id else hidden + id }, Modifier.weight(1f)) {
-                Text((if (id in hidden) "▸ " else "▾ ") + label)
+        Row(Modifier.fillMaxWidth().padding(start = indent.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).height(40.dp).clickable {
+                hidden = if (id in hidden) hidden - id else hidden + id
+            }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(if (id in hidden) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
+                    if (id in hidden) "展开" else "收起", Modifier.size(16.dp))
+                Icon(when (kind) {
+                    CollectionKind.workspaces -> Icons.Outlined.Folder
+                    CollectionKind.tabs -> Icons.Outlined.Tab
+                    else -> Icons.Outlined.Terminal
+                }, null, Modifier.size(16.dp), colors.textSecondary)
+                Line(label, bold = indent == 0)
             }
             Box {
-                TextButton({ menu = true }, enabled = b.canManage && !vm.working) { Text("管理") }
+                Tool(Icons.Outlined.MoreHoriz, "管理 $label", b.canManage && !vm.working) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     if (kind == CollectionKind.workspaces) DropdownMenuItem({ Text("新建 Tab") }, {
                         menu = false; b.dialog = NewResourceDialog(CollectionKind.tabs, id)
@@ -228,7 +338,16 @@ private fun Navigation(vm: WorkbenchViewModel, dual: Boolean, modifier: Modifier
             }
         }
     }
-    Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
+    val edge = colors.borderSubtle
+    Column(modifier.fillMaxHeight().background(colors.surfaceSubtle).drawBehind {
+        drawRect(edge, androidx.compose.ui.geometry.Offset(size.width - 1.dp.toPx(), 0f),
+            androidx.compose.ui.geometry.Size(1.dp.toPx(), size.height))
+    }.padding(horizontal = 6.dp).verticalScroll(rememberScrollState())) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("WORKSPACES", Modifier.weight(1f).padding(start = 8.dp), color = colors.textMuted,
+                style = MaterialTheme.typography.labelMedium)
+            Tool(Icons.Outlined.Add, "新建工作区", b.canManage && !vm.working) { b.dialog = NewResourceDialog() }
+        }
         for (w in b.snapshot?.workspaces.orEmpty()) {
             branch(w.label, CollectionKind.workspaces, w.workspaceId, 0)
             if (w.workspaceId in hidden) continue
@@ -238,16 +357,29 @@ private fun Navigation(vm: WorkbenchViewModel, dual: Boolean, modifier: Modifier
                 for (p in t.root.panels()) {
                     branch("Panel ${p.panelId.takeLast(6)}", CollectionKind.panels, p.panelId, 16)
                     if (p.panelId in hidden) continue
-                    if (p.terminals.isEmpty()) Text("文件面板，暂不支持输入")
+                    if (p.terminals.isEmpty()) Row(Modifier.padding(start = 32.dp)) {
+                        Icon(Icons.Outlined.Description, null, Modifier.size(16.dp), colors.textMuted)
+                        Text("文件面板，暂不支持输入", color = colors.textMuted, fontStyle = FontStyle.Italic,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
                     p.terminals.forEachIndexed { i, binding ->
                         val id = binding.terminalId
                         val agent = b.snapshot?.agents?.find { it.presentationId == binding.presentationId }
-                        Row {
-                            TextButton({ b.open(id) }, Modifier.weight(1f)) {
-                                Text((if (i == 0) "主 " else "子 ") + (agent?.name ?: id.takeLast(8)) +
-                                    (agent?.let { " · ${it.status}" } ?: ""))
+                        val selected = id == b.active.terminalId
+                        Row(Modifier.fillMaxWidth().clip(inset).then(if (selected)
+                            Modifier.background(colors.surfaceSelected).stripe(colors.brandAccent, 2) else Modifier),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).height(40.dp).clickable { b.open(id) }.padding(start = 32.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Outlined.Terminal, if (i == 0) "主终端" else "子终端",
+                                    Modifier.size(16.dp), if (i == 0) colors.textPrimary else colors.textMuted)
+                                Line(agent?.name ?: id.takeLast(8), Modifier.weight(1f))
+                                Dot(colors.status(agent?.status ?: Status.unknown), agent?.status?.label)
                             }
-                            if (dual && b.active.terminalId != null) TextButton({ b.tree = false; b.open(id, true) }) { Text("分屏打开") }
+                            if (dual && b.active.terminalId != null) Tool(Icons.Outlined.ViewColumn, "分屏打开") {
+                                b.tree = false
+                                b.open(id, true)
+                            }
                         }
                     }
                 }

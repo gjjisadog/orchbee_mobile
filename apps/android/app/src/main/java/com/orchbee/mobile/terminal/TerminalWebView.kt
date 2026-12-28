@@ -3,7 +3,7 @@ package com.orchbee.mobile.terminal
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.webkit.*
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.orchbee.mobile.ui.theme.colors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -57,7 +57,7 @@ fun TerminalWebView(
     }
     val receive by rememberUpdatedState(onMessage)
     val crashed by rememberUpdatedState(onRendererGone)
-    val style = Style(fontSp, if (isSystemInDarkTheme()) Theme.dark else Theme.light)
+    val style = Style(fontSp, if (colors.dark) Theme.dark else Theme.light)
     val zoom = (LocalDensity.current.fontScale * 100).roundToInt()
     var version by remember { mutableIntStateOf(0) }
     key(version) {
@@ -75,6 +75,7 @@ fun TerminalWebView(
         AndroidView(modifier = modifier, factory = { context ->
             WebView.setWebContentsDebuggingEnabled(false)
             WebView(context).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 isFocusable = false
                 isFocusableInTouchMode = false
                 settings.apply {

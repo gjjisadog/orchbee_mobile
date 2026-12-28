@@ -9,8 +9,11 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import com.orchbee.mobile.ui.theme.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -42,52 +45,65 @@ fun PairingScreen(busy: Boolean, notice: String?, onPair: (String, String, PairR
         scanning = it
         error = if (it) null else "未获相机权限，可粘贴二维码内容或手动填写。"
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Orchbee", style = MaterialTheme.typography.headlineLarge)
-        Text("配对 Mac", style = MaterialTheme.typography.titleLarge)
-        Text("请连接私有网络，仅使用受信任的 Mac 上显示的配对信息。")
-        if (!manual) {
-            OutlinedButton(onClick = {
-                if (scanning) scanning = false else camera.launch(Manifest.permission.CAMERA)
-            }, enabled = !busy) {
-                Icon(Icons.Outlined.QrCodeScanner, null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (scanning) "停止扫码" else "离线扫码")
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(top = 20.dp)
+            .background(colors.surfaceRaised, card).border(1.dp, colors.borderDefault, card).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OrchbeeMark(Modifier.size(36.dp))
+                Text("Orchbee", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             }
-            if (scanning) Scanner {
+            Text("Mac mini 远程工作台 · Tailscale 私网加密连接", color = colors.textSecondary,
+                style = MaterialTheme.typography.bodyMedium)
+            HorizontalDivider()
+            Text("配对 Mac", style = MaterialTheme.typography.titleMedium)
+            Text("请连接私有网络，仅使用受信任的 Mac 上显示的配对信息。", color = colors.textSecondary,
+                style = MaterialTheme.typography.bodyMedium)
+            Segments(listOf("扫码", "粘贴", "手动填写"), if (manual) 2 else if (scanning) 0 else 1, !busy) {
+                error = null
+                manual = it == 2
                 scanning = false
-                if (it == null) error = "相机不可用，请手动填写。" else json = it
+                if (it == 0) camera.launch(Manifest.permission.CAMERA)
             }
-            Field("二维码 JSON", json, true) { json = it }
-            remember(json) { runCatching { Json.decodeFromString<PairingQrV1>(json).origin }.getOrNull() }
-                ?.let { Text("目标主机  $it") }
-        } else {
-            Field("Origin · https://主机:端口", origin) { origin = it }
-            Field("SPKI SHA-256 · Base64", pin) { pin = it }
-            Field("一次性配对码", code, true) { code = it }
-        }
-        TextButton(onClick = { manual = !manual; scanning = false; error = null }, enabled = !busy) {
-            Text(if (manual) "改用扫码或粘贴" else "分项填写配对信息")
-        }
-        Field("设备名称", name) { name = it }
-        (error ?: notice)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && !scanning, onClick = {
-            error = null
-            try {
-                val qr = if (manual) null else Json.decodeFromString<PairingQrV1>(json)
-                if (qr != null && !Instant.parse(qr.expiresAt).isAfter(Instant.now())) {
-                    error = "二维码已过期，请重新生成。"
-                    return@Button
+            if (scanning) {
+                Scanner {
+                    scanning = false
+                    if (it == null) error = "相机不可用，请手动填写。" else json = it
                 }
-                val host = qr?.origin ?: origin.trim()
-                val hash = qr?.spkiSha256 ?: pin.trim()
-                validateEndpoint(host, hash)
-                onPair(host, hash, PairRequest(qr?.code ?: code.trim(), name.trim()))
-            } catch (_: Exception) {
-                error = "请检查二维码、HTTPS 地址、指纹、配对码和设备名称。"
+            } else if (!manual) {
+                Field("二维码 JSON", json, true) { json = it }
+                remember(json) { runCatching { Json.decodeFromString<PairingQrV1>(json).origin }.getOrNull() }
+                    ?.let {
+                        Column(Modifier.fillMaxWidth().background(colors.surfaceCanvas, inset).padding(10.dp)) {
+                            Text(it, style = MaterialTheme.typography.bodyMedium)
+                            Badge("指纹待验证", colors.blocked)
+                        }
+                    }
+            } else {
+                Field("Origin · https://主机:端口", origin) { origin = it }
+                Field("SPKI SHA-256 · Base64", pin) { pin = it }
+                Field("一次性配对码", code, true) { code = it }
             }
-        }) { Text(if (busy) "正在验证…" else "验证并配对") }
+            Field("设备名称", name) { name = it }
+            (error ?: notice)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = inset, enabled = !busy && !scanning, onClick = {
+                error = null
+                try {
+                    val qr = if (manual) null else Json.decodeFromString<PairingQrV1>(json)
+                    if (qr != null && !Instant.parse(qr.expiresAt).isAfter(Instant.now())) {
+                        error = "二维码已过期，请重新生成。"
+                        return@Button
+                    }
+                    val host = qr?.origin ?: origin.trim()
+                    val hash = qr?.spkiSha256 ?: pin.trim()
+                    validateEndpoint(host, hash)
+                    onPair(host, hash, PairRequest(qr?.code ?: code.trim(), name.trim()))
+                } catch (_: Exception) {
+                    error = "请检查二维码、HTTPS 地址、指纹、配对码和设备名称。"
+                }
+            }) { Text(if (busy) "正在验证…" else "验证并配对") }
+        }
     }
 }
 
@@ -103,8 +119,9 @@ private fun Field(title: String, value: String, secret: Boolean = false, change:
 private fun Scanner(done: (String?) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val view = remember { PreviewView(context) }
-    AndroidView({ view }, Modifier.fillMaxWidth().height(260.dp))
+    val view = remember { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    val frame = RoundedCornerShape(12.dp)
+    AndroidView({ view }, Modifier.fillMaxWidth().height(260.dp).clip(frame).border(1.dp, colors.brandAccent, frame))
     DisposableEffect(owner) {
         val main = ContextCompat.getMainExecutor(context)
         val worker = Executors.newSingleThreadExecutor()

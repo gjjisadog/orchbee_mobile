@@ -29,9 +29,22 @@
 
   function applyStyle(p) {
     term.options.fontSize = p.fontSp;
-    const colors = p.theme === "light" ? ["#ffffff","#161922"] : ["#10151e","#e0e7ef"];
-    document.body.style.background = colors[0];
-    term.options.theme = {background:colors[0], foreground:colors[1], cursor:colors[1]};
+    term.options.fontFamily = '"JetBrains Mono", ui-monospace, "Roboto Mono", monospace';
+    const theme = p.theme === "light" ? {
+      background:"#FCFCFC", foreground:"#141414", cursor:"#0D6A7D", cursorAccent:"#FFFFFF",
+      black:"#141414", red:"#B33132", green:"#16703A", yellow:"#895900",
+      blue:"#245DA9", magenta:"#873C91", cyan:"#0D6A7D", white:"#68696C",
+      brightBlack:"#61656A", brightRed:"#CA3936", brightGreen:"#008338", brightYellow:"#A26800",
+      brightBlue:"#126BC2", brightMagenta:"#A33C96", brightCyan:"#007984", brightWhite:"#484A4C",
+    } : {
+      background:"#1E1E1E", foreground:"#E4E4E6", cursor:"#FFD236", cursorAccent:"#0A0A0A",
+      black:"#141416", red:"#FF5F57", green:"#28C840", yellow:"#FEBC2E",
+      blue:"#72A7F7", magenta:"#CF93E5", cyan:"#58C1CB", white:"#E4E4E6",
+      brightBlack:"#888A8B", brightRed:"#FF8982", brightGreen:"#77E28A", brightYellow:"#FFD236",
+      brightBlue:"#9AC5FF", brightMagenta:"#E8AEFF", brightCyan:"#88DDE7", brightWhite:"#FFFFFF",
+    };
+    document.body.style.background = theme.background;
+    term.options.theme = theme;
   }
 
   function init(p) {

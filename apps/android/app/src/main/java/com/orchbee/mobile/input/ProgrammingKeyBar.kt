@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.*
+import com.orchbee.mobile.ui.theme.*
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -47,10 +49,26 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
     val clipboard = LocalClipboardManager.current
     var macros by remember(p.leaseId) { mutableStateOf(false) }
     @Composable fun button(label: String, active: Boolean = false, action: () -> Unit) {
-        TextButton({ if (b.active.leaseId == p.leaseId && b.writable) action() }, Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
+        val lit = active && b.writable
+        Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
             contentDescription = label
             selected = active
-        }, enabled = b.writable, contentPadding = PaddingValues(4.dp)) { Text(if (active) "✓$label" else label) }
+        }.clickable(enabled = b.writable, role = Role.Button) {
+            if (b.active.leaseId == p.leaseId && b.writable) action()
+        }.padding(2.dp, 5.dp).background(if (lit) colors.brandAccent else colors.surfaceRaised, cap)
+            .border(1.dp, if (lit) colors.brandAccent else colors.borderDefault, cap).padding(horizontal = 7.dp),
+            contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Text(when (label) {
+                "Ctrl+C" -> "^C"
+                "回车" -> "↵"
+                else -> label
+            }, fontFamily = FontFamily.Monospace, fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+                color = when {
+                    lit -> colors.brandOnAccent
+                    b.writable -> colors.textPrimary
+                    else -> colors.textMuted.copy(alpha = .65f)
+                }, style = MaterialTheme.typography.labelLarge)
+        }
     }
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         button("Esc") { b.key(Fixed(Key.esc)) }
@@ -73,7 +91,7 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
     }
     if (macros && !compact && b.writable) {
         var value by remember { mutableStateOf("") }
-        AlertDialog({ macros = false }, title = { Text("本机宏 · ${p.terminalId?.takeLast(8)}") },
+        AlertDialog({ macros = false }, shape = overlay, containerColor = colors.surfaceOverlay, title = { Text("本机宏 · ${p.terminalId?.takeLast(8)}") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     for (m in b.macros) Row {
@@ -86,9 +104,9 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
                     OutlinedTextField(value, { value = it }, label = { Text("新增宏") })
                 }
             }, confirmButton = {
-                TextButton({ vm.macros(b.macros + value); value = "" },
+                Button({ vm.macros(b.macros + value); value = "" }, shape = inset,
                     enabled = value.toByteArray().size in 1..16384) { Text("保存") }
-            }, dismissButton = { TextButton({ macros = false }) { Text("完成") } })
+            }, dismissButton = { OutlinedButton({ macros = false }, shape = inset) { Text("完成") } })
     }
 }
 
@@ -98,49 +116,54 @@ fun Editor(vm: WorkbenchViewModel, compact: Boolean = false, single: Boolean = f
     val p = b.active
     val target = p.terminalId ?: return
     key(target, p.leaseId) {
-        ProgrammingKeyBar(vm, compact)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            val field = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) b.modifiers() }
-            if (b.direct && b.writable) {
-                val empty = remember { TextFieldValue(" ", TextRange(1)) }
-                var input by remember { mutableStateOf(empty) }
-                OutlinedTextField(input, { next ->
-                    if (b.active.leaseId != p.leaseId || !b.direct) return@OutlinedTextField
-                    if (next.composition != null) input = next
-                    else {
-                        val text = next.text.removePrefix(" ")
-                        when {
-                            next.text.isEmpty() -> b.key(Characters("\u007f"))
-                            text == "\n" -> b.key(Fixed(Key.enter))
-                            text.toByteArray().size > 16384 -> b.notice = "超过 16 KiB，未发送"
-                            text.any(Char::isISOControl) || text.length > 256 ->
-                                b.dialog = PasteConfirm(target, p.leaseId!!, text)
-                            text.isNotEmpty() -> b.key(Characters(text))
+        HorizontalDivider()
+        Column(Modifier.background(colors.surfaceSubtle).padding(start = 6.dp, end = 6.dp, bottom = 6.dp)) {
+            ProgrammingKeyBar(vm, compact)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = colors.brandAccent,
+                    focusedContainerColor = colors.surfaceRaised, unfocusedContainerColor = colors.surfaceRaised)
+                val field = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) b.modifiers() }
+                if (b.direct && b.writable) {
+                    val empty = remember { TextFieldValue(" ", TextRange(1)) }
+                    var input by remember { mutableStateOf(empty) }
+                    OutlinedTextField(input, { next ->
+                        if (b.active.leaseId != p.leaseId || !b.direct) return@OutlinedTextField
+                        if (next.composition != null) input = next
+                        else {
+                            val text = next.text.removePrefix(" ")
+                            when {
+                                next.text.isEmpty() -> b.key(Characters("\u007f"))
+                                text == "\n" -> b.key(Fixed(Key.enter))
+                                text.toByteArray().size > 16384 -> b.notice = "超过 16 KiB，未发送"
+                                text.any(Char::isISOControl) || text.length > 256 ->
+                                    b.dialog = PasteConfirm(target, p.leaseId!!, text)
+                                text.isNotEmpty() -> b.key(Characters(text))
+                            }
+                            input = empty
                         }
-                        input = empty
+                    }, field.onPreviewKeyEvent { b.active.leaseId == p.leaseId && input.composition == null && b.hardware(it.nativeKeyEvent) },
+                        colors = fieldColors, maxLines = 1, label = { Text("直输 · ${target.takeLast(6)}") })
+                } else {
+                    var draft by remember {
+                        val saved = b.draftsByTerminalId[target].orEmpty()
+                        mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
                     }
-                }, field.onPreviewKeyEvent { b.active.leaseId == p.leaseId && input.composition == null && b.hardware(it.nativeKeyEvent) },
-                    maxLines = 1, label = { Text("直输 · ${target.takeLast(6)}") })
-            } else {
-                var draft by remember {
-                    val saved = b.draftsByTerminalId[target].orEmpty()
-                    mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
+                    OutlinedTextField(draft, {
+                        draft = it
+                        if (it.composition == null) b.draft(target, it.text)
+                    }, field, colors = fieldColors, singleLine = single,
+                        maxLines = if (single) 1 else 3, placeholder = { Text("草稿 · ${target.takeLast(6)}") })
+                    Button({
+                        if (b.active.terminalId == target && b.active.leaseId == p.leaseId && b.writable) {
+                            if (draft.composition == null && b.input(draft.text)) {
+                                draft = TextFieldValue()
+                                b.draft(target, "")
+                            }
+                        }
+                    }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = b.writable && draft.composition == null && draft.text.toByteArray().size in 1..16384) { Text("发送") }
                 }
-                OutlinedTextField(draft, {
-                    draft = it
-                    if (it.composition == null) b.draft(target, it.text)
-                }, field, singleLine = single,
-                    maxLines = if (single) 1 else 3, placeholder = { Text("草稿 · ${target.takeLast(6)}") })
-                TextButton({
-                    if (b.active.terminalId == target && b.active.leaseId == p.leaseId && b.writable) {
-                        if (draft.composition == null && b.input(draft.text)) {
-                            draft = TextFieldValue()
-                            b.draft(target, "")
-                        }
-                    }
-                }, enabled = b.writable && draft.composition == null && draft.text.toByteArray().size in 1..16384) { Text("发送") }
+                OutlinedButton({ b.release() }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = p.leaseId != null || p.controlState == ControlState.REQUESTING) { Text("释放") }
             }
-            TextButton({ b.release() }, enabled = p.leaseId != null || p.controlState == ControlState.REQUESTING) { Text("释放") }
         }
     }
 }

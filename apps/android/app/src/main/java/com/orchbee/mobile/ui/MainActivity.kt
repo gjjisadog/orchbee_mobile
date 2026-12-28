@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) review(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            com.orchbee.mobile.ui.theme.OrchbeeTheme(this) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val credentials = model.credentials
                     when {
