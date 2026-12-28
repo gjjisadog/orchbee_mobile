@@ -52,6 +52,7 @@ if (existsSync(plist)) {
 if (v["purge-data"] && existsSync(data)) {
   const files = new Set([
     "bridge.sqlite",
+    "runtime.json",
     "bridge.sqlite-shm",
     "bridge.sqlite-wal",
     "bridge.sqlite-journal",

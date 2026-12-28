@@ -18,21 +18,23 @@ import { DatabaseSync } from "node:sqlite";
 import {
   DeviceScope,
   PairingQrV1,
+  PairingPayloadV2,
   type PairRequest,
 } from "@orchbee-mobile/protocol";
 import { safeLabel } from "../session/projector.js";
 import { BridgeError } from "../error.js";
-import { fingerprint, verifyHost } from "./tls.js";
+import type { Runtime } from "./runtime.js";
+import { loadTls, fingerprint, verifyHost } from "./tls.js";
 
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 export type Device = { deviceId: string; scopes: DeviceScope[] };
+export const defaultDir = () =>
+  process.env.ORCHBEE_BRIDGE_DATA_DIR ??
+  join(homedir(), ".orchbee-mobile-bridge");
 export class Store {
   readonly db: DatabaseSync;
-  constructor(
-    readonly dir = process.env.ORCHBEE_BRIDGE_DATA_DIR ??
-      join(homedir(), ".orchbee-mobile-bridge"),
-  ) {
+  constructor(readonly dir = defaultDir()) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const stat = lstatSync(dir);
     if (!stat.isDirectory() || stat.uid !== process.getuid!())
@@ -64,19 +66,46 @@ export class Store {
     scopes: DeviceScope[] = ["read"],
     origin = this.db.prepare("SELECT origin FROM config").get()?.origin,
   ) {
-    const qr = PairingQrV1.parse({
-      v: 1,
+    return PairingQrV1.parse(
+      this.issueV2(
+        { origin: String(origin), tlsMode: "spki", maxScopes: scopes },
+        scopes,
+        cert,
+      ).legacy,
+    );
+  }
+  issueV2(runtime: Runtime, scopes: DeviceScope[], cert?: Buffer) {
+    const { origin, tlsMode, hostLabel } = runtime;
+    if (tlsMode === "spki") {
+      cert ??= loadTls(this.dir).cert;
+      verifyHost(cert, new URL(origin).hostname.replace(/^\[|\]$/g, ""));
+    }
+    const qr = PairingPayloadV2.parse({
+      v: 2,
       origin,
+      tlsMode,
+      ...(hostLabel ? { hostLabel } : {}),
+      ...(cert ? { spkiSha256: fingerprint(cert) } : {}),
       code: randomBytes(16).toString("base64url"),
       expiresAt: new Date(Date.now() + 120000).toISOString(),
-      spkiSha256: fingerprint(cert),
     });
-    verifyHost(cert, new URL(qr.origin).hostname.replace(/^\[|\]$/g, ""));
     this.db.prepare("DELETE FROM codes WHERE expires<=?").run(Date.now());
     this.db
       .prepare("INSERT INTO codes VALUES(?,?,?)")
       .run(digest(qr.code), JSON.stringify(scopes), Date.parse(qr.expiresAt));
-    return qr;
+    return {
+      qr,
+      legacy:
+        tlsMode === "spki"
+          ? {
+              v: 1,
+              origin,
+              code: qr.code,
+              expiresAt: qr.expiresAt,
+              spkiSha256: qr.spkiSha256,
+            }
+          : undefined,
+    };
   }
   exchange({ code, deviceName }: PairRequest, max: DeviceScope[]) {
     const row = this.db

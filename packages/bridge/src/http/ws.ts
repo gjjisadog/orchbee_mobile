@@ -1,4 +1,4 @@
-import type { Server } from "node:https";
+import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import * as p from "@orchbee-mobile/protocol";
