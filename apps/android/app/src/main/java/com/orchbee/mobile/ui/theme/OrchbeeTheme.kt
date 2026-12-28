@@ -13,7 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.clip
+import com.orchbee.mobile.R
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +59,7 @@ class OrchbeeColors(private val mode: Appearance) {
     val textPrimary = tone(0xE4E4E6, 0x141414)
     val textSecondary = tone(0xB8B8B9, 0x484A4C)
     val textMuted = tone(0x888A8B, 0x68696C)
+    val ca = tone(0x80D6C4, 0x136C60)
     val blocked = tone(0xFEBC2E, 0xAD6F00)
     val working = tone(0xE5E5E5, 0x383A42)
     val done = tone(0x28C840, 0x009100)
@@ -89,7 +94,7 @@ val LocalSetAppearance = staticCompositionLocalOf<(Appearance) -> Unit> { error(
 val cap = RoundedCornerShape(6.dp)
 val inset = RoundedCornerShape(8.dp)
 val card = RoundedCornerShape(10.dp)
-val overlay = RoundedCornerShape(14.dp)
+val overlay = RoundedCornerShape(16.dp)
 
 @Composable
 fun OrchbeeTheme(activity: ComponentActivity, content: @Composable () -> Unit) {
@@ -118,23 +123,40 @@ fun OrchbeeTheme(activity: ComponentActivity, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun OrchbeeMark(modifier: Modifier) {
-    val c = colors
-    Canvas(modifier) {
-        val s = size.minDimension
-        drawPath(Path().apply {
-            moveTo(s * .5f, 0f)
-            lineTo(s * .94f, s * .25f)
-            lineTo(s * .94f, s * .75f)
-            lineTo(s * .5f, s)
-            lineTo(s * .06f, s * .75f)
-            lineTo(s * .06f, s * .25f)
-            close()
-        }, c.brandAccent)
-        for ((y, half) in listOf(.32f to .15f, .5f to .23f, .68f to .12f))
-            drawLine(c.brandOnAccent, Offset(s * (.5f - half), s * y), Offset(s * (.5f + half), s * y),
-                s * .095f, StrokeCap.Round)
+fun OrchbeeMark(modifier: Modifier, inBadge: Boolean = false) {
+    val cells = stringResource(R.string.mark_honeycomb)
+    val ring = stringResource(R.string.mark_ring)
+    val body = remember(cells) { PathParser().parsePathString(cells).toPath() }
+    val outline = remember(ring) {
+        PathParser().parsePathString(ring).toPath().apply { fillType = PathFillType.EvenOdd }
     }
+    val lightInk = inBadge || colors.dark
+    val shape = RoundedCornerShape(24)
+    Canvas(if (inBadge) modifier.background(Color(0xFF181713), shape)
+        .border(1.dp, Color(0x33F5B41A), shape) else modifier) {
+        val scale = size.minDimension / if (inBadge) 720f else 462f
+        withTransform({
+            translate(center.x, center.y)
+            scale(scale, scale, androidx.compose.ui.geometry.Offset.Zero)
+            translate(-540f, -540f)
+        }) {
+            drawPath(body, if (lightInk) Color(0xFFF5F5F2) else Color(0xFF1C1B18))
+            drawPath(outline, if (lightInk) Color(0xFFFFD236) else Color(0xFFE59F00))
+        }
+    }
+}
+
+@Composable
+fun ProviderBadge(provider: String) {
+    val dark = colors.dark
+    Badge(provider, when (provider.lowercase()) {
+        "codex" -> colors.ca
+        "claude" -> if (dark) Color(0xFFF3AE91) else Color(0xFF973E20)
+        "agy" -> if (dark) Color(0xFFB5CFA2) else Color(0xFF446831)
+        "gemini" -> if (dark) Color(0xFFA5C4FF) else Color(0xFF365F9F)
+        "opencode" -> colors.textPrimary
+        else -> colors.textSecondary
+    })
 }
 
 @Composable
@@ -155,11 +177,11 @@ fun Segments(labels: List<String>, selected: Int, enabled: Boolean = true, choos
     Row(Modifier.fillMaxWidth().background(colors.surfaceSubtle, inset).padding(4.dp)) {
         labels.forEachIndexed { index, label ->
             val active = index == selected
-            Box(Modifier.weight(1f).heightIn(min = 40.dp)
+            Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(inset)
                 .then(if (active) Modifier.background(colors.surfaceRaised, inset)
                     .border(1.dp, colors.borderDefault, inset) else Modifier)
                 .selectable(active, enabled, Role.Tab) { choose(index) }, contentAlignment = Alignment.Center) {
-                Text(label, style = MaterialTheme.typography.labelLarge,
+                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     color = if (active) colors.textPrimary else colors.textMuted)
             }
         }

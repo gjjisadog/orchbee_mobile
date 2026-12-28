@@ -4,6 +4,8 @@ import android.view.KeyEvent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.*
@@ -55,7 +57,8 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
             selected = active
         }.clickable(enabled = b.writable, role = Role.Button) {
             if (b.active.leaseId == p.leaseId && b.writable) action()
-        }.padding(2.dp, 5.dp).background(if (lit) colors.brandAccent else colors.surfaceRaised, cap)
+        }.padding(2.dp, 5.dp).background(if (lit) colors.blocked else colors.borderStrong, cap)
+            .padding(bottom = if (lit) 1.dp else 2.dp).background(if (lit) colors.brandAccent else colors.surfaceRaised, cap)
             .border(1.dp, if (lit) colors.brandAccent else colors.borderDefault, cap).padding(horizontal = 7.dp),
             contentAlignment = androidx.compose.ui.Alignment.Center) {
             Text(when (label) {
@@ -79,12 +82,15 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
         }.padding(horizontal = 10.dp).horizontalScroll(rememberScrollState())) {
         button("Esc") { b.key(Fixed(Key.esc)) }
         button("Tab") { b.key(Fixed(Key.tab)) }
+        Spacer(Modifier.width(4.dp))
         button("Ctrl", b.ctrl) { b.modifiers(true) }
         button("Alt", b.alt) { b.modifiers(false) }
+        Spacer(Modifier.width(4.dp))
         button("←") { b.key(Fixed(Key.left)) }
         button("↑") { b.key(Fixed(Key.up)) }
         button("↓") { b.key(Fixed(Key.down)) }
         button("→") { b.key(Fixed(Key.right)) }
+        Spacer(Modifier.width(4.dp))
         button("Ctrl+C") { b.key(Fixed(Key.ctrlC)) }
         button("粘贴") {
             val text = clipboard.getText()?.text.orEmpty()
@@ -92,6 +98,7 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
             else b.dialog = PasteConfirm(p.terminalId!!, p.leaseId!!, text)
         }
         if (!compact) button("宏") { macros = true }
+        Spacer(Modifier.width(4.dp))
         button("回车") { b.key(Fixed(Key.enter)) }
         button(if (b.direct) "改用草稿" else "直输") { b.modifiers(); b.direct = !b.direct }
     }
@@ -166,7 +173,11 @@ fun Editor(vm: WorkbenchViewModel, compact: Boolean = false, single: Boolean = f
                                 b.draft(target, "")
                             }
                         }
-                    }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = b.writable && draft.composition == null && draft.text.toByteArray().size in 1..16384) { Text("发送") }
+                    }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = b.writable && draft.composition == null && draft.text.toByteArray().size in 1..16384) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("发送")
+                    }
                 }
                 OutlinedButton({ b.release() }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = p.leaseId != null || p.controlState == ControlState.REQUESTING) { Text("释放") }
             }

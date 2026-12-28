@@ -13,6 +13,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WarningAmber
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 import com.orchbee.mobile.ui.theme.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -57,76 +63,104 @@ fun PairingScreen(home: HomeModel) {
         scanning = it
         error = if (it) null else "未获相机权限，可粘贴二维码内容或手动填写。"
     }
-    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    Box(Modifier.fillMaxSize().background(colors.surfaceSubtle).verticalScroll(rememberScrollState()).padding(16.dp),
         contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(top = 20.dp)
-            .background(colors.surfaceRaised, card).border(1.dp, colors.borderDefault, card).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OrchbeeMark(Modifier.size(36.dp))
-                Text("Orchbee", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                if (canReturn) TextButton(home::cancelPairing, enabled = !busy) { Text("返回") }
-            }
-            HorizontalDivider()
-            Text("配对主机", style = MaterialTheme.typography.titleMedium)
-            Text("请与可信主机端显示的地址和验证方式核对，确认后再配对。", color = colors.textSecondary,
-                style = MaterialTheme.typography.bodyMedium)
-            Segments(listOf("扫码", "粘贴", "手动填写"), if (manual) 2 else if (scanning) 0 else 1, !busy) {
-                error = null
-                home.notice = null
-                manual = it == 2
-                scanning = false
-                if (it == 0) camera.launch(Manifest.permission.CAMERA)
-            }
-            if (scanning) {
-                Scanner {
+        Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(top = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrchbeeMark(Modifier.size(56.dp), inBadge = true)
+            Text("Orchbee", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("远程开发工作台", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+            val shape = RoundedCornerShape(14.dp)
+            Column(Modifier.padding(top = 12.dp).fillMaxWidth()
+                .background(colors.surfaceRaised, shape).border(1.dp, colors.borderDefault, shape).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("配对主机", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (canReturn) TextButton(home::cancelPairing, enabled = !busy) { Text("返回") }
+                }
+                Text("请与可信主机端显示的地址和验证方式核对，确认后再配对。", color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium)
+                Segments(listOf("扫码", "粘贴", "手动填写"), if (manual) 2 else if (scanning) 0 else 1, !busy) {
+                    error = null
+                    home.notice = null
+                    manual = it == 2
                     scanning = false
-                    if (it == null) error = "相机不可用，请手动填写。" else raw = it
+                    if (it == 0) camera.launch(Manifest.permission.CAMERA)
                 }
-            } else if (!manual) {
-                Field("配对链接或二维码 JSON", raw, true) { raw = it; error = null; home.notice = null }
-                if (payload != null) {
-                    Column(Modifier.fillMaxWidth().background(colors.surfaceCanvas, inset).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(payload.hostLabel?.takeIf { it.isNotBlank() } ?: payload.origin.toHttpUrl().host, fontWeight = FontWeight.Bold)
-                        Text(payload.origin, color = colors.brandAccent)
-                        Text(if (payload.tlsMode == TlsMode.ca) "系统受信 HTTPS (CA)" else "指纹锁定 (SPKI)")
-                        payload.spkiSha256?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (scanning) {
+                    Scanner {
+                        scanning = false
+                        if (it == null) error = "相机不可用，请手动填写。" else raw = it
                     }
-                    VpnBanner(payload.origin)
-                } else if (raw.isNotEmpty()) Text("配对链接或二维码格式无效。", color = colors.error)
-            } else {
-                Segments(listOf("HTTPS CA", "自签 SPKI"), mode.ordinal, !busy) { mode = TlsMode.entries[it] }
-                if (mode == TlsMode.ca) Text("适用于 Tailscale Serve / 反向代理", color = colors.textSecondary)
-                Field("HTTPS 地址", origin) { origin = it }
-                VpnBanner(origin.trim())
-                if (mode == TlsMode.spki) Field("SPKI SHA-256 · Base64", pin) { pin = it }
-                Field("一次性配对码", code, true) { code = it }
-                Field("主机备注名（可选）", label) { label = it }
+                } else if (!manual) {
+                    Field("配对链接或二维码 JSON", raw, true) { raw = it; error = null; home.notice = null }
+                    if (payload != null) {
+                        HostPreview(payload)
+                        VpnBanner(payload.origin)
+                    } else if (raw.isNotEmpty()) Text("配对链接或二维码格式无效。", color = colors.error)
+                } else {
+                    Segments(listOf("HTTPS CA", "自签 SPKI"), mode.ordinal, !busy) { mode = TlsMode.entries[it] }
+                    if (mode == TlsMode.ca) Text("适用于 Tailscale Serve / 反向代理", color = colors.textSecondary)
+                    Field("HTTPS 地址", origin) { origin = it }
+                    VpnBanner(origin.trim())
+                    if (mode == TlsMode.spki) Field("SPKI SHA-256 · Base64", pin) { pin = it }
+                    Field("一次性配对码", code, true) { code = it }
+                    Field("主机备注名（可选）", label) { label = it }
+                }
+                Field("设备名称", name) { name = it }
+                (error ?: home.notice)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = card,
+                    enabled = !busy && !scanning && (manual || payload != null), onClick = {
+                    error = null
+                    try {
+                        val qr = if (manual) null else requireNotNull(payload)
+                        if (qr != null && !Instant.parse(qr.expiresAt).isAfter(Instant.now())) {
+                            error = "二维码已过期，请重新生成。"
+                            return@Button
+                        }
+                        val host = qr?.origin ?: origin.trim()
+                        val tls = qr?.tlsMode ?: mode
+                        val hash = if (tls == TlsMode.ca) null else qr?.spkiSha256 ?: pin.trim()
+                        val hostLabel = if (manual) label.trim().takeIf { it.isNotEmpty() } else qr?.hostLabel
+                        validateEndpoint(host, hash, tls)
+                        require(hostLabel.isNullOrBlank() || validHostLabel(hostLabel))
+                        home.pair(host, tls, hash, hostLabel, PairRequest(qr?.code ?: code.trim(), name.trim()))
+                    } catch (_: Exception) {
+                        error = "请检查二维码、HTTPS 地址、指纹、配对码和设备名称。"
+                    }
+                }) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (busy) "正在验证…" else "验证并配对")
+                }
             }
-            Field("设备名称", name) { name = it }
-            (error ?: home.notice)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = inset,
-                enabled = !busy && !scanning && (manual || payload != null), onClick = {
-                error = null
-                try {
-                    val qr = if (manual) null else requireNotNull(payload)
-                    if (qr != null && !Instant.parse(qr.expiresAt).isAfter(Instant.now())) {
-                        error = "二维码已过期，请重新生成。"
-                        return@Button
-                    }
-                    val host = qr?.origin ?: origin.trim()
-                    val tls = qr?.tlsMode ?: mode
-                    val hash = if (tls == TlsMode.ca) null else qr?.spkiSha256 ?: pin.trim()
-                    val hostLabel = if (manual) label.trim().takeIf { it.isNotEmpty() } else qr?.hostLabel
-                    validateEndpoint(host, hash, tls)
-                    require(hostLabel.isNullOrBlank() || validHostLabel(hostLabel))
-                    home.pair(host, tls, hash, hostLabel, PairRequest(qr?.code ?: code.trim(), name.trim()))
-                } catch (_: Exception) {
-                    error = "请检查二维码、HTTPS 地址、指纹、配对码和设备名称。"
-                }
-            }) { Text(if (busy) "正在验证…" else "验证并配对") }
+        }
+    }
+}
+
+@Composable
+private fun HostPreview(payload: PairingPayloadV2) {
+    val expiry = remember(payload) { Instant.parse(payload.expiresAt) }
+    var expired by remember(expiry) { mutableStateOf(!expiry.isAfter(Instant.now())) }
+    LaunchedEffect(expiry) {
+        delay(expiry.toEpochMilli() - System.currentTimeMillis())
+        expired = true
+    }
+    Column(Modifier.fillMaxWidth().background(colors.surfaceCanvas, card).border(1.dp, colors.borderDefault, card)
+        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(payload.hostLabel?.takeIf { it.isNotBlank() } ?: payload.origin.toHttpUrl().host, fontWeight = FontWeight.Bold)
+        Text(payload.origin, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (payload.tlsMode == TlsMode.ca) Badge("HTTPS CA", colors.ca)
+            else Badge("SPKI 指纹锁定", colors.blocked)
+            Text(if (expired) "已过期" else "有效至 " +
+                expiry.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm")),
+                color = if (expired) colors.error else colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        payload.spkiSha256?.let {
+            Text(it, fontFamily = FontFamily.Monospace, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -147,14 +181,17 @@ internal fun VpnBanner(origin: String) {
         manager?.registerDefaultNetworkCallback(callback)
         onDispose { manager?.unregisterNetworkCallback(callback) }
     }
-    if (!vpn) Row(Modifier.fillMaxWidth().background(colors.blocked.copy(alpha = .14f)).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    if (!vpn) Row(Modifier.fillMaxWidth().clip(card).background(colors.blocked.copy(alpha = .10f))
+        .border(1.dp, colors.blocked.copy(alpha = .25f), card).stripe(colors.blocked).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.WarningAmber, null, Modifier.size(18.dp), colors.blocked)
         Text(ConnectionDiagnostics.vpnHint, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        TextButton({
+        Button({
             val intent = context.packageManager.getLaunchIntentForPackage("com.tailscale.ipn")
             if (intent == null || runCatching { context.startActivity(intent) }.isFailure)
                 android.widget.Toast.makeText(context, "请先安装并登录 Tailscale。", android.widget.Toast.LENGTH_LONG).show()
-        }) { Text("打开 Tailscale") }
+        }, shape = inset, contentPadding = PaddingValues(8.dp),
+            colors = ButtonDefaults.buttonColors(colors.brandAccent, colors.brandOnAccent)) { Text("打开 Tailscale") }
     }
 }
 

@@ -121,10 +121,10 @@ private fun TerminalPane(vm: WorkbenchViewModel, slot: PaneSlot, modifier: Modif
     val controlling = p.controlState == ControlState.CONTROLLING
     val name = b.snapshot?.agents?.find { it.terminalId == target }?.name ?: target.takeLast(8)
     val size = "${p.sourceWidth}×${p.sourceHeight}"
-    Column(modifier.fillMaxWidth().clip(inset).border(if (active) 1.5.dp else 1.dp, border, inset).padding(2.dp)) {
+    Column(modifier.fillMaxWidth().clip(card).border(if (active) 1.5.dp else 1.dp, border, card).padding(2.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth().background(colors.surfaceSubtle)) {
-            val showSize = maxWidth >= 340.dp && selection.isEmpty() && !p.viewingHistory || maxWidth >= 460.dp
-            Row(Modifier.height(39.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            val showSize = maxWidth >= 350.dp && selection.isEmpty() && !p.viewingHistory || maxWidth >= 460.dp
+            Row(Modifier.height(39.dp).padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.weight(1f).fillMaxHeight().clickable { b.select(slot) },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -138,7 +138,7 @@ private fun TerminalPane(vm: WorkbenchViewModel, slot: PaneSlot, modifier: Modif
                     }, controlling && !p.stale)
                 }
                 if (active && (controlling || p.controlState == ControlState.REQUESTING))
-                    PanelButton("释放", highlighted = true) { b.release() }
+                    PanelButton("释放") { b.release() }
                 else if (active) PanelButton("控制", enabled = supported && b.canWrite && !p.stale &&
                     !p.viewingHistory && p.controlState == ControlState.READ_ONLY && !vm.working) {
                     focus.requestFocus()

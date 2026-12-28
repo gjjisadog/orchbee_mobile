@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import com.orchbee.mobile.ui.theme.*
 import androidx.compose.ui.focus.*
@@ -15,16 +16,29 @@ import com.orchbee.mobile.protocol.*
 import com.orchbee.mobile.state.*
 
 @Composable
-fun Confirm(title: String, message: String, cancel: () -> Unit, action: (() -> Unit)?) {
+fun Confirm(title: String, message: String, cancel: () -> Unit, danger: Boolean = false, action: (() -> Unit)?) {
     val focus = remember { FocusRequester() }
     AlertDialog(onDismissRequest = cancel, shape = overlay, containerColor = colors.surfaceOverlay, title = { Text(title) },
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { if (action != null) Button(action, shape = inset,
-            colors = ButtonDefaults.buttonColors(colors.blocked, if (colors.dark) colors.brandOnAccent else colors.surfaceRaised)) { Text(title) } },
+        confirmButton = {
+            if (action != null) {
+                if (danger) DangerButton(title, action)
+                else Button(action, shape = inset) { Text(title) }
+            }
+        },
         dismissButton = {
-            OutlinedButton(cancel, Modifier.focusRequester(focus), shape = inset, colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary)) { Text("取消") }
+            OutlinedButton(cancel, Modifier.focusRequester(focus), shape = inset) {
+                Text("取消", color = colors.textPrimary)
+            }
             LaunchedEffect(Unit) { focus.requestFocus() }
         })
+}
+
+@Composable
+private fun DangerButton(title: String, action: () -> Unit) {
+    OutlinedButton(action, shape = inset, border = BorderStroke(1.dp, colors.error)) {
+        Text(title, color = colors.error)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -37,28 +51,39 @@ fun AgentDetailSheet(vm: WorkbenchViewModel, agent: AgentV1) {
     val valid = b.canWrite && !vm.working && vm.result == null && agent in b.snapshot?.agents.orEmpty()
     ModalBottomSheet(onDismissRequest = vm::dismiss, containerColor = colors.surfaceOverlay, shape = overlay) {
         Column(Modifier.fillMaxWidth().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Dot(colors.status(agent.status), agent.status.label)
-                Line(name, Modifier.weight(1f), true)
-                Badge(agent.provider)
-                Badge(agent.terminalId.takeLast(8))
+            Column(Modifier.fillMaxWidth().background(colors.surfaceRaised, card)
+                .border(1.dp, colors.borderDefault, card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Dot(colors.status(agent.status))
+                    Line(name, Modifier.weight(1f), true)
+                    ProviderBadge(agent.provider)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(agent.status.label, color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+                    Line(b.workspace[agent.terminalId].orEmpty(), Modifier.weight(1f))
+                    Badge(agent.terminalId.takeLast(8))
+                }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (agent.status == Status.blocked) {
                     val read = vm.context
                     if (read != null) {
-                        SelectionContainer {
-                            Text(read.text, Modifier.fillMaxWidth().heightIn(max = 280.dp)
-                                .background(colors.surfaceCanvas, inset).border(1.dp, colors.borderDefault, inset)
-                                .verticalScroll(rememberScrollState()).padding(12.dp), fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodyMedium)
+                        Column(Modifier.fillMaxWidth().background(Color(0xFF1E1E1E), inset)
+                            .border(1.dp, colors.borderDefault, inset)) {
+                            Text("终端上下文 · 只读", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                color = Color(0xFFB8B8B9), style = MaterialTheme.typography.labelMedium)
+                            HorizontalDivider(color = Color(0xFF333338))
+                            SelectionContainer {
+                                Text(read.text, Modifier.fillMaxWidth().heightIn(max = 280.dp)
+                                    .verticalScroll(rememberScrollState()).padding(12.dp), fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFFE4E4E6), style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                         if (read.truncated) Text("内容已截断，仅可在终端处理")
                         if (valid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (action in ApprovalParser.actions(agent, read)) {
-                                if (action.keys == listOf(Key.esc)) OutlinedButton({ confirm = action }, shape = inset,
-                                    border = BorderStroke(1.dp, colors.error)) { Text(action.label, color = colors.error) }
+                                if (action.keys == listOf(Key.esc)) DangerButton(action.label) { confirm = action }
                                 else Button({ confirm = action }, shape = inset) { Text(action.label) }
                             }
                         }
@@ -78,7 +103,7 @@ fun AgentDetailSheet(vm: WorkbenchViewModel, agent: AgentV1) {
         }
     }
     confirm?.let { a ->
-        Confirm(a.label, "$name · ${agent.terminalId}\n${vm.context?.text}", { confirm = null }) {
+        Confirm(a.label, "$name · ${agent.terminalId}\n${vm.context?.text}", { confirm = null }, danger = a.keys == listOf(Key.esc)) {
             confirm = null
             if (valid) vm.submit(agent, a)
         }
@@ -94,19 +119,19 @@ fun WorkbenchDialog(vm: WorkbenchViewModel, dialog: Dialog) {
             val allowed = DeviceScope.takeover in b.scopes && b.active.sid == dialog.sid
             Confirm(if (allowed) "强制接管" else "控制权被占用",
                 "${b.active.busyMessage}\n即使接管失败也可能中断原控制端", cancel,
-                if (!allowed) null else ({ cancel(); if (b.active.sid == dialog.sid) b.acquire(true) }))
+                danger = true, action = if (!allowed) null else ({ cancel(); if (b.active.sid == dialog.sid) b.acquire(true) }))
         }
         is PasteConfirm -> Confirm("粘贴", "${dialog.target} · ${dialog.text.toByteArray().size} 字节\n${dialog.text}", cancel) {
             cancel()
             if (b.active.leaseId == dialog.lease && b.active.terminalId == dialog.target) b.input(dialog.text)
         }
-        is MacroConfirm -> Confirm("执行宏", "${dialog.target} · ${dialog.text.toByteArray().size} 字节\n${dialog.text}", cancel) {
+        is MacroConfirm -> Confirm("执行宏", "${dialog.target} · ${dialog.text.toByteArray().size} 字节\n${dialog.text}", cancel, danger = true) {
             cancel()
             if (b.active.leaseId == dialog.lease && b.active.terminalId == dialog.target) b.input(dialog.text)
         }
         is ClosePreviewConfirm -> Confirm("确认关闭", dialog.preview.targets.joinToString("\n") {
             "${it.kind} · ${it.label.orEmpty()} · ${it.id}"
-        }, cancel) { cancel(); vm.close(dialog) }
+        }, cancel, danger = true) { cancel(); vm.close(dialog) }
         is NewResourceDialog -> {
             var value by remember(dialog) { mutableStateOf(if (dialog.agent) "codex" else "") }
             var direction by remember { mutableStateOf(Direction.right) }
