@@ -71,13 +71,18 @@ data class PanelNode(val panelId: String, val terminals: List<Binding>) : NodeV1
     init { require(v == 1) }
 }
 
-fun validateEndpoint(origin: String, spkiSha256: String) {
+fun validateEndpoint(origin: String, spkiSha256: String?, tlsMode: TlsMode = TlsMode.spki) {
+    require(origin.none { it.isISOControl() || it.isWhitespace() })
     require(Regex("""https://[^/?#@\s\\%]+""").matches(origin) && origin.toHttpUrl().isHttps)
-    val pin = Base64.getDecoder().decode(spkiSha256)
+    if (tlsMode == TlsMode.ca) {
+        require(spkiSha256 == null)
+        return
+    }
+    val pin = Base64.getDecoder().decode(requireNotNull(spkiSha256))
     require(pin.size == 32 && Base64.getEncoder().encodeToString(pin) == spkiSha256)
 }
 
-private fun validateSecret(value: String, min: Int) {
+internal fun validateSecret(value: String, min: Int) {
     val decoded = Base64.getUrlDecoder().decode(value)
     require(decoded.size >= min && Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == value)
 }

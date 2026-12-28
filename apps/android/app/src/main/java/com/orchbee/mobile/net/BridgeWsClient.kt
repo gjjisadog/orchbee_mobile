@@ -12,7 +12,7 @@ import javax.net.ssl.SSLException
 import kotlin.random.Random
 
 class BridgeWsClient(credentials: Credentials) {
-    private val http = PinnedTlsFactory.create(credentials.origin, credentials.spkiSha256)
+    private val http = PinnedTlsFactory.create(credentials.origin, credentials.spkiSha256, credentials.tlsMode)
     private val request = Request.Builder().url(credentials.origin + "/v1/ws")
         .header("Authorization", "Bearer " + credentials.device.token)
         .header("Sec-WebSocket-Protocol", "orchbee.v1").build()
@@ -27,6 +27,7 @@ class BridgeWsClient(credentials: Credentials) {
         private val listeners = ConcurrentHashMap<String, (TerminalPush) -> Unit>()
         @Volatile var onEvent: (WsPushV1) -> Unit = {}
         private lateinit var socket: WebSocket
+        @Volatile internal var failure: Throwable? = null
 
         fun listen(sid: String, callback: (TerminalPush) -> Unit) { listeners[sid] = callback }
         fun forget(sid: String) { listeners.remove(sid) }
@@ -82,6 +83,7 @@ class BridgeWsClient(credentials: Credentials) {
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            failure = response?.let { HttpFailure(it.code, null) } ?: t
             end.complete(when {
                 response?.code == 401 -> State.PairAgain
                 response?.code == 403 -> State.Forbidden
@@ -98,7 +100,7 @@ class BridgeWsClient(credentials: Credentials) {
         }
     }
 
-    suspend fun run(onState: (State) -> Unit, onReady: suspend Connection.(Hello) -> Unit) {
+    suspend fun run(onState: (State) -> Unit, onError: (Throwable) -> Unit = {}, onReady: suspend Connection.(Hello) -> Unit) {
         var wait = 1000L
         while (currentCoroutineContext().isActive) {
             onState(State.Connecting)
@@ -120,8 +122,10 @@ class BridgeWsClient(credentials: Credentials) {
                 }
             } finally {
                 connection.dispose()
-                socket.cancel()
+                // On local stop, let queued lease releases precede the close frame.
+                if (currentCoroutineContext().isActive || !socket.close(1000, null)) socket.cancel()
             }
+            connection.failure?.let(onError)
             onState(state)
             if (state != State.Offline) return
             delay((wait + Random.nextLong(-150, 151)).coerceAtMost(30000))

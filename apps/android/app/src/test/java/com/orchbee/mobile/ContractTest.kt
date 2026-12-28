@@ -40,6 +40,35 @@ class ContractTest {
         }
     }
 
+    private val pairingV2 = Json.parseToJsonElement(
+        javaClass.getResource("/pairing-uri.v2.json")!!.readText()).jsonObject
+
+    @Test fun pairingUriFixtures() {
+        for (key in listOf("ca", "spki", "legacy")) {
+            val sample = pairingV2.getValue(key).jsonObject
+            val raw = (sample["uri"] ?: sample.getValue("json")).jsonPrimitive.content
+            val payload = PairingUriParser.parse(raw)
+            assertEquals(sample["expected"], Json.encodeToJsonElement(payload))
+            if (key == "legacy") assertEquals(payload, PairingUriParser.parse(fixture("pairing-qr")))
+        }
+    }
+
+    @Test fun maliciousPairingUris() {
+        val ca = pairingV2.getValue("ca").jsonObject.getValue("uri").jsonPrimitive.content
+        val spki = pairingV2.getValue("spki").jsonObject.getValue("uri").jsonPrimitive.content
+        val invalid = listOf("&x=1", "&c=x", "&n=x", "&p=bad", "&p=", "#frag", "&", "\n").map { ca + it } +
+            listOf("https" to "http", "https" to "https%00", "bridge" to "user%40bridge",
+                "bridge" to "bridge%2Fpath", "t=ca" to "t=spki", "t=ca" to "t=CA", "v=2" to "v=1",
+                "v=2" to "v=%zz", "c=AA" to "c=+", "n=" to "n=%0A", "n=" to "n=%FF",
+                "n=" to "n=" + "a".repeat(81), "orchbee" to "https").map { (a, b) -> ca.replace(a, b) } +
+            listOf("0", "-1", "01", "1.2", "NaN", "253402300800", "").map { ca.replace("1893456120", it) } +
+            "votce".map { key -> "orchbee://pair?" + ca.substringAfter('?').split('&')
+                .filterNot { it.startsWith("$key=") }.joinToString("&") } +
+            listOf(spki.replace("t=spki", "t=ca"), spki.replace("p=AA", "p="),
+                spki.replace(Regex("&p=[^&]+"), ""), fixture("pairing-qr").replace("https", "http"))
+        for (value in invalid) assertThrows(IllegalArgumentException::class.java) { PairingUriParser.parse(value) }
+    }
+
     @Test fun webMessages() {
         val session = WebViewBridgeSession("left", Uint64Dec("3"))
         for (item in roundTrip<List<WebViewEnvelopeV1>>("webview-bridge")) {

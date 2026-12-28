@@ -125,7 +125,7 @@ fun WorkbenchDialog(vm: WorkbenchViewModel, dialog: Dialog) {
                         }
                         else -> {
                             OutlinedTextField(value, { value = it }, singleLine = true,
-                                label = { Text(if (dialog.agent) "Mac 允许的程序名" else "名称") })
+                                label = { Text(if (dialog.agent) "主机允许的程序名" else "名称") })
                             if (dialog.agent) Text("默认支持 codex、claude、agy、gemini、opencode")
                         }
                     }

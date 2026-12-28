@@ -13,9 +13,10 @@ import java.util.UUID
 class HttpFailure(val status: Int, val envelope: ErrorEnvelope?) : IOException("HTTP $status")
 data class VersionedSnapshot(val snapshot: SnapshotV1, val etag: String)
 
-class BridgeRestClient(private val origin: String, pin: String, private val device: PairedDevice? = null) {
-    constructor(credentials: Credentials) : this(credentials.origin, credentials.spkiSha256, credentials.device)
-    private val http = PinnedTlsFactory.create(origin, pin)
+class BridgeRestClient(private val origin: String, pin: String?, private val device: PairedDevice? = null,
+                       tlsMode: TlsMode = TlsMode.spki) {
+    constructor(credentials: Credentials) : this(credentials.origin, credentials.spkiSha256, credentials.device, credentials.tlsMode)
+    private val http = PinnedTlsFactory.create(origin, pin, tlsMode)
     private val reads = http.newBuilder().retryOnConnectionFailure(true).build()
     @Volatile private var etag: String? = null
 

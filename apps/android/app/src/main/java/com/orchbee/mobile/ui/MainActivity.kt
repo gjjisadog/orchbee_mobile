@@ -19,23 +19,29 @@ import com.orchbee.mobile.net.*
 import com.orchbee.mobile.protocol.*
 import kotlinx.coroutines.*
 import java.time.Instant
-import javax.net.ssl.SSLException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<HomeModel>()
     private val workbench by viewModels<com.orchbee.mobile.state.WorkbenchViewModel>()
-    private fun review(intent: Intent) {
+    private fun handleIntent(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "orchbee" && intent.data?.host == "pair") {
+            model.addHost(intent.dataString.orEmpty())
+            intent.data = null
+            return
+        }
         if (intent.action != "review") return
         workbench.review(intent.getStringExtra(EXTRA_SESSION_ID) ?: return,
             intent.getStringExtra(EXTRA_TERMINAL_ID) ?: return)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        review(intent)
+        handleIntent(intent)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) review(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -45,11 +51,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             com.orchbee.mobile.ui.theme.OrchbeeTheme(this) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    val credentials = model.credentials
+                    val host = model.vault.active
                     when {
                         model.loading -> Text("正在读取配对信息…")
-                        credentials == null -> PairingScreen(model.busy, model.notice, model::pair)
-                        else -> ConnectedHomeShell(credentials, model, workbench, this)
+                        model.loadFailed -> Text("无法读取主机档案。请解锁设备后重启应用，原记录已保留。")
+                        host == null || model.pairing != null -> key(model.pairing) { PairingScreen(model) }
+                        else -> key(host.id) {
+                            ConnectedHomeShell(remember { host.credentials() }, model, workbench, this)
+                        }
                     }
                 }
             }
@@ -61,67 +70,108 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     private val store: CredentialStore = SecureCredentialStore(app)
     var loading by mutableStateOf(true)
     var busy by mutableStateOf(false)
-    var credentials by mutableStateOf<Credentials?>(null)
+    var vault by mutableStateOf(HostVault.empty)
+        private set
+    class PairingInput(val raw: String)
+    var pairing by mutableStateOf<PairingInput?>(null)
+        private set
+    var loadFailed by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
     var connected by mutableStateOf(true)
+    private val writes = Mutex()
 
     init {
         viewModelScope.launch {
             try {
-                credentials = withContext(Dispatchers.IO) { store.load() }
-                if (credentials?.device?.expiresAt?.let { Instant.parse(it) <= Instant.now() } == true) expired()
+                vault = withContext(Dispatchers.IO) { store.load() }
+                val now = Instant.now()
+                val expired = vault.profiles.filter { Instant.parse(it.device.expiresAt) <= now }
+                if (expired.isNotEmpty()) {
+                    update { current -> expired.fold(current) { acc, host -> acc.remove(host.id) } }
+                    notice = "过期的主机授权已移除，请重新配对。"
+                }
             } catch (_: Exception) {
-                notice = "无法读取本机凭据，请重新配对。"
+                loadFailed = true
             } finally { loading = false }
         }
     }
 
-    fun pair(origin: String, pin: String, request: PairRequest) {
+    private suspend fun update(change: (HostVault) -> HostVault) = writes.withLock {
+        val next = change(vault)
+        if (next != vault) {
+            withContext(Dispatchers.IO) { store.save(next) }
+            vault = next
+        }
+    }
+
+    fun addHost(raw: String = "") {
+        if (busy) return
+        notice = null
+        pairing = PairingInput(raw)
+    }
+    fun cancelPairing() {
+        pairing = null
+        notice = null
+    }
+
+    private fun perform(action: suspend () -> Unit) {
         if (busy) return
         busy = true
         notice = null
         viewModelScope.launch {
-            try {
-                val device = BridgeRestClient(origin, pin).pair(request)
-                val paired = Credentials(origin, pin, device)
-                check(Instant.parse(device.expiresAt) > Instant.now())
-                withContext(Dispatchers.IO) { store.save(paired) }
-                connected = true
-                credentials = paired
-            } catch (_: SSLException) {
-                notice = "证书、主机名或指纹不匹配，请在 Mac 上核实。"
-            } catch (_: Exception) {
-                notice = "配对或保存失败，请检查私网和配对码，并在 Mac 核对设备列表。"
-            } finally { busy = false }
+            try { action() }
+            catch (_: Exception) { notice = "无法保存主机档案，请检查存储空间并在主机端核对授权。" }
+            finally { busy = false }
         }
     }
 
-    fun expired(reason: String = "设备已失效，请重新配对。") {
-        credentials = null
-        notice = reason
-        busy = true
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { store.clear() } }
-                .onFailure { notice = "无法清除失效凭据，请在 Mac 上核对设备。" }
-            busy = false
+    fun pair(origin: String, mode: TlsMode, pin: String?, label: String?, request: PairRequest) = perform {
+        val device = try {
+            BridgeRestClient(origin, pin, tlsMode = mode).pair(request)
+        } catch (e: Exception) {
+            notice = ConnectionDiagnostics.classifyError(origin, mode, ConnectionDiagnostics.hasActiveVpn(getApplication()), e)
+                .takeUnless { it == ConnectionDiagnostics.vpnHint }
+            return@perform
         }
+        check(Instant.parse(device.expiresAt) > Instant.now())
+        update { it.add(Credentials(origin, pin, device, mode), label) }
+        connected = true
+        pairing = null
     }
 
-    fun revoke() {
-        val paired = credentials ?: return
+    fun rename(label: String) = perform { update { it.rename(label) } }
+
+    fun select(id: String) = perform {
         connected = false
-        busy = true
+        update { it.select(id) }
+        connected = true
+    }
+
+    fun synced(id: String) {
         viewModelScope.launch {
             try {
-                BridgeRestClient(paired).revoke()
-                withContext(Dispatchers.IO) { store.clear() }
-                notice = "配对已撤销。"
-                credentials = null
-            } catch (e: Exception) {
-                if (e is HttpFailure && e.status == 401) { expired(); return@launch }
-                notice = "未能确认撤销，请在 Mac 核实。"
-            }
-            busy = false
+                update { current ->
+                    current.copy(profiles = current.profiles.map {
+                        if (it.id == id) it.copy(lastConnectedAt = System.currentTimeMillis()) else it
+                    })
+                }
+            } catch (_: Exception) { notice = "未能保存上次连接时间。" }
         }
+    }
+
+    fun remove(revoke: Boolean, reason: String? = null) = perform {
+        val host = vault.active ?: return@perform
+        connected = false
+        if (revoke) try {
+            BridgeRestClient(host.credentials()).revoke()
+        } catch (e: Exception) {
+            if (e !is HttpFailure || e.status != 401) {
+                notice = "未能确认撤销，已保留记录。请在主机端核实。"
+                return@perform
+            }
+        }
+        update { it.remove(host.id) }
+        notice = reason ?: if (revoke) "主机授权已撤销。" else "已移除本机记录，主机端授权仍然有效。"
+        connected = true
     }
 }

@@ -136,6 +136,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
     fun bind(credentials: Credentials) {
         if (bound === credentials) return
         stop()
+        if (bound != null) review = null
         rest = BridgeRestClient(credentials)
         board = WorkbenchController(credentials.device.scopes, ::dispatch,
             prefs.getInt("outerSp", 12), prefs.getInt("innerSp", 14)) { inner, value ->
@@ -174,12 +175,18 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
         ws.end.complete(if (revoked) State.PairAgain else State.Offline)
     }
 
-    fun start(credentials: Credentials, expired: () -> Unit) {
+    fun start(credentials: Credentials, synced: () -> Unit, expired: () -> Unit) {
         visible = true
         board.resumeTerminals()
         if (watching && !notifier.allowed()) watch(true)
         if (runner?.isActive == true) return
         runner = viewModelScope.launch {
+            var diagnostic: String? = null
+            fun diagnose(error: Throwable) {
+                diagnostic = ConnectionDiagnostics.classifyError(credentials.origin, credentials.tlsMode,
+                    ConnectionDiagnostics.hasActiveVpn(getApplication()), error)
+                board.notice = diagnostic
+            }
             BridgeWsClient(credentials).run({ state ->
                 when (state) {
                     State.Connecting -> board.invalidate(if (board.snapshot == null) ConnectionState.CONNECTING else ConnectionState.RECONNECTING)
@@ -189,13 +196,13 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
                     else -> {
                         board.invalidate(ConnectionState.OFFLINE)
                         board.notice = when (state) {
-                            State.TlsError -> "证书验证失败"
+                            State.TlsError -> board.notice ?: "证书验证失败"
                             State.ProtocolError -> "协议不兼容"
                             else -> "无访问权限"
                         }
                     }
                 }
-            }) { hello ->
+            }, ::diagnose) { hello ->
                 val ws = this
                 socket = ws
                 end.invokeOnCompletion { viewModelScope.launch { fail(ws) } }
@@ -217,6 +224,8 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
                     check(send(sub) is Ack)
                     if (socket !== ws) return@run
                     board.restore()
+                    if (board.notice == diagnostic) board.notice = null
+                    synced()
                     sync(initial.snapshot, true)
                     for (tick in refreshes) {
                         delay(180)
@@ -230,6 +239,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
+                    if (socket === ws) diagnose(e)
                     fail(ws, e)
                 }
             }

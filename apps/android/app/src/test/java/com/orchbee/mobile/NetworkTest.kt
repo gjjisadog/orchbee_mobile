@@ -31,6 +31,38 @@ class NetworkTest {
         assertNull(server.takeRequest().getHeader("Authorization"))
     }
 
+    @Test fun caRejectsUntrustedLeaf() {
+        assertThrows(SSLException::class.java) {
+            runBlocking { BridgeRestClient(origin, null, tlsMode = TlsMode.ca).health() }
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun caWebSocketRejectsUntrustedLeaf() = runBlocking {
+        val states = mutableListOf<BridgeWsClient.State>()
+        withTimeout(5000) {
+            BridgeWsClient(Credentials(origin, null, device, TlsMode.ca)).run({ states.add(it) }) {
+                fail("Unexpected hello")
+            }
+        }
+        assertEquals(BridgeWsClient.State.TlsError, states.last())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun tlsModesNeverDowngradeOrRedirect() {
+        for (mode in TlsMode.entries) {
+            val hash = pin.takeIf { mode == TlsMode.spki }
+            val client = PinnedTlsFactory.create(origin, hash, mode)
+            assertFalse(client.followRedirects || client.followSslRedirects)
+            assertThrows(IllegalArgumentException::class.java) {
+                PinnedTlsFactory.create(origin.replace("https:", "http:"), hash, mode)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                PinnedTlsFactory.create(origin, if (hash == null) pin else null, mode)
+            }
+        }
+    }
+
     @Test fun wrongPin() {
         assertThrows(SSLException::class.java) {
             runBlocking { BridgeRestClient(origin, "A".repeat(43) + "=").health() }

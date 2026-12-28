@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.window.layout.*
 import com.orchbee.mobile.foldable.*
-import com.orchbee.mobile.net.Credentials
+import com.orchbee.mobile.net.*
 import com.orchbee.mobile.protocol.*
 import com.orchbee.mobile.state.*
 import java.text.DateFormat
@@ -44,10 +44,13 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
     LaunchedEffect(credentials) { vm.bind(credentials) }
     if (vm.bound !== credentials) return
     val b = vm.board
+    val hostId = home.vault.activeId ?: return
     DisposableEffect(activity, home.connected, credentials) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> if (home.connected) vm.start(credentials) { home.expired() }
+                Lifecycle.Event.ON_START -> if (home.connected) vm.start(credentials, { home.synced(hostId) }) {
+                    if (home.vault.activeId == hostId) home.remove(false, "主机授权已失效，请重新配对。")
+                }
                 Lifecycle.Event.ON_STOP -> if (!activity.isChangingConfigurations) vm.background()
                 else -> Unit
             }
@@ -140,18 +143,18 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
         if (home.connected) vm.watch(true)
     }
     var settings by remember { mutableStateOf(false) }
-    var confirmation by remember { mutableStateOf<String?>(null) }
     var appearance by remember { mutableStateOf(false) }
     val choose = LocalSetAppearance.current
-    val host = remember(credentials.origin) { android.net.Uri.parse(credentials.origin).host.orEmpty() }
+    var hosts by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(47.dp).background(colors.surfaceSubtle),
         verticalAlignment = Alignment.CenterVertically) {
         if (b.terminalVisible) Tool(Icons.AutoMirrored.Outlined.ArrowBack, "看板", click = b::back)
         if (expanded) Tool(if (tree) Icons.AutoMirrored.Outlined.ViewSidebar else Icons.Outlined.Menu,
             if (tree) "收起树" else "导航树", click = toggleTree)
         OrchbeeMark(Modifier.padding(horizontal = 6.dp).size(20.dp))
-        Column(Modifier.weight(1f)) {
-            Line(if (host.all { it.isDigit() || it == '.' }) host else host.substringBefore('.'), bold = true)
+        Column(Modifier.weight(1f).clickable(enabled = !home.busy, onClickLabel = "已配对主机") { hosts = true }) {
+            HostMenu(home, vm, hosts) { hosts = false }
+            Line(home.vault.active?.label.orEmpty() + " ▾", bold = true)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (b.connectionState) {
                     ConnectionState.CONNECTED -> Dot(colors.done, "在线")
@@ -204,9 +207,8 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
                         b.notice = "请在系统设置中打开 Orchbee 应用详情"
                     }
                 })
-                if (vm.watching || Build.BRAND.lowercase() in setOf("oppo", "oneplus", "realme"))
-                    Text("ColorOS 建议在应用耗电管理中允许后台运行与自启动以减少切网断连",
-                        Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                Text(DeviceGuidance.backgroundHint(Build.BRAND), Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall)
                 DropdownMenuItem({ Text("仅提醒阻塞和错误") }, {
                     vm.preferences(!vm.urgentOnly, vm.quiet)
                 }, trailingIcon = { Switch(vm.urgentOnly, null) })
@@ -217,23 +219,67 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
                     settings = false
                     home.connected = !home.connected
                 }, enabled = !home.busy)
-                DropdownMenuItem({ Text("撤销配对") }, { settings = false; confirmation = "撤销配对" }, enabled = !home.busy)
-                if (!home.connected) DropdownMenuItem({ Text("仅清除本机凭据") }, {
-                    settings = false; confirmation = "仅清除本机凭据"
+                DropdownMenuItem({ Text("已配对主机") }, {
+                    settings = false
+                    hosts = true
                 }, enabled = !home.busy)
             }
         }
     }
     HorizontalDivider()
-    (b.notice ?: home.notice)?.let { msg ->
+    if (home.connected && !b.online) VpnBanner(credentials.origin)
+    (b.notice ?: home.notice)?.takeUnless { it == ConnectionDiagnostics.vpnHint }?.let { msg ->
         Notice(msg) { b.notice = null; home.notice = null }
     }
+}
+
+@Composable
+private fun HostMenu(home: HomeModel, vm: WorkbenchViewModel, expanded: Boolean, dismiss: () -> Unit) {
+    val active = home.vault.active ?: return
+    var rename by remember { mutableStateOf<String?>(null) }
+    var confirmation by remember { mutableStateOf<String?>(null) }
+    DropdownMenu(expanded, dismiss, containerColor = colors.surfaceOverlay) {
+        Text("已配对主机", Modifier.padding(12.dp), style = MaterialTheme.typography.titleSmall)
+        for (host in home.vault.profiles) {
+            DropdownMenuItem({
+                Column {
+                    Line(host.label, bold = host.id == active.id)
+                    Line(host.origin.removePrefix("https://"))
+                }
+            }, {
+                dismiss()
+                if (host.id != active.id) {
+                    vm.stop()
+                    home.select(host.id)
+                }
+            }, enabled = !home.busy, trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Badge(if (host.tlsMode == TlsMode.ca) "HTTPS CA" else "SPKI")
+                    if (host.id == active.id) Icon(Icons.Outlined.Check, "当前主机")
+                }
+            })
+        }
+        HorizontalDivider()
+        DropdownMenuItem({ Text("+ 添加新主机") }, { dismiss(); home.addHost() })
+        DropdownMenuItem({ Text("重命名主机") }, { dismiss(); rename = active.label })
+        for (action in listOf("撤销主机授权", "仅移除本机记录")) {
+            DropdownMenuItem({ Text(action) }, { dismiss(); confirmation = action })
+        }
+    }
+    rename?.let { value ->
+        AlertDialog({ rename = null }, title = { Text("重命名主机") }, text = {
+            OutlinedTextField(value, { rename = it }, singleLine = true, label = { Text("主机备注名") })
+        }, confirmButton = {
+            TextButton({ home.rename(value); rename = null }, enabled = validHostLabel(value.trim())) { Text("保存") }
+        }, dismissButton = { TextButton({ rename = null }) { Text("取消") } })
+    }
     confirmation?.let { title ->
-        Confirm(title, if (home.connected || title == "撤销配对") "之后需要重新配对" else "Mac 授权仍然有效，请另行撤销",
-            { confirmation = null }) {
+        val revoke = title == "撤销主机授权"
+        val effect = if (revoke) "撤销后需要重新配对。" else "主机端授权仍然有效，请另行撤销。"
+        Confirm(title, "${active.label} · ${active.origin}\n$effect", { confirmation = null }) {
             confirmation = null
             vm.stop()
-            if (title == "撤销配对") home.revoke() else home.expired("已清除本机凭据，请在 Mac 上撤销旧授权。")
+            home.remove(revoke)
         }
     }
 }
