@@ -16,7 +16,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
+import android.os.Build
+import android.content.Intent
+import android.provider.Settings
+import android.net.Uri
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -59,8 +63,9 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
         .collectAsState(null)
     val features = info?.displayFeatures.orEmpty().filterIsInstance<FoldingFeature>()
     val horizontal = features.firstOrNull { it.orientation == FoldingFeature.Orientation.HORIZONTAL &&
-        it.state == FoldingFeature.State.HALF_OPENED }
-    val feature = horizontal ?: features.firstOrNull { it.orientation == FoldingFeature.Orientation.VERTICAL }
+        it.isSeparating && it.state == FoldingFeature.State.HALF_OPENED }
+    val feature = horizontal ?: features.firstOrNull { it.isSeparating && it.orientation == FoldingFeature.Orientation.VERTICAL }
+    var dashboardTree by remember { mutableStateOf(true) }
     val density = LocalDensity.current.density
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val focus = LocalFocusManager.current
@@ -72,49 +77,53 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
         val hinge = feature?.bounds?.let { r ->
             val start = if (horizontal != null) r.top - origin.y else r.left - origin.x
             val end = if (horizontal != null) r.bottom - origin.y else r.right - origin.x
-            Hinge(floor(start / density).toInt(), ceil(end / density).toInt(), horizontal != null)
+            FoldableLayoutCalculator.hinge(floor(start / density).toInt(), ceil(end / density).toInt(),
+                horizontal != null, feature.isSeparating)
         }
-        val sidebar = if (b.tree && b.terminalVisible) 248 else 0
-        val layout = FoldableLayoutCalculator.calculate(maxWidth.value.toInt(), maxHeight.value.toInt(), sidebar, hinge)
-        val canSplit = FoldableLayoutCalculator.calculate(maxWidth.value.toInt(), maxHeight.value.toInt(), 0, hinge).dualPaneAllowed
-        val vertical = hinge != null && horizontal == null
-        val expanded = layout.posture == Posture.INNER_EXPANDED
-        val dual = b.dual && layout.dualPaneAllowed && b.rightPane.terminalId != null && b.leftPane.terminalId != null
+        val width = maxWidth.value.toInt()
+        val height = maxHeight.value.toInt()
+        SideEffect { b.inner = width >= 600 }
+        val layout = FoldableLayoutCalculator.calculate(width, height, 0, hinge)
+        val book = layout.posture == Posture.BOOK_VERTICAL
+        val expanded = book || layout.posture == Posture.INNER_EXPANDED
+        val stacked = layout.stackedAllowed
+        val first = SplitMode.SINGLE.next(layout.dualPaneAllowed, stacked)
+        val mode = b.visibleMode(layout.dualPaneAllowed, stacked)
+        val tree = if (b.terminalVisible) b.tree else dashboardTree
         val header: @Composable () -> Unit = {
-            Header(credentials, home, vm, expanded, layout.dualPaneAllowed)
+            Header(credentials, home, vm, expanded, tree, mode.next(layout.dualPaneAllowed, stacked)) {
+                if (b.terminalVisible) b.tree = !b.tree else dashboardTree = !dashboardTree
+            }
         }
-        when {
-            b.terminalVisible && hinge?.horizontalHalfOpen == true -> FlexModeScreen(vm, layout)
-            vertical && dual && b.terminalVisible -> Row {
-                if (sidebar > 0) Navigation(vm, true, Modifier.width(sidebar.dp))
-                ExpandedWorkbenchScreen(vm, true, layout.before - sidebar - 4, layout.gap + 8, header)
+        if (b.terminalVisible) {
+            val sidebar = when {
+                !tree || !expanded -> 0
+                book && mode == SplitMode.SINGLE -> layout.before
+                layout.dockTree -> 248
+                else -> 0
             }
-            vertical && expanded && b.terminalVisible && b.tree && layout.before >= 200 && layout.after >= 300 -> Row {
-                Navigation(vm, canSplit, Modifier.width(layout.before.dp))
-                Spacer(Modifier.width(layout.gap.dp))
-                Column {
-                    header()
-                    SingleTerminalScreen(vm)
-                }
+            val drawer = expanded && tree && sidebar == 0
+            TerminalScreen(vm, layout, mode, sidebar, header)
+            if (drawer) {
+                BackHandler { b.tree = false }
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .32f))
+                    .clickable(onClickLabel = "关闭导航树") { b.tree = false })
             }
-            vertical || horizontal != null -> {
-                val second = layout.after > layout.before
-                val size = max(layout.before, layout.after).dp
-                val offset = if (second) (layout.before + layout.gap).dp else 0.dp
-                val area = if (vertical) Modifier.offset(x = offset).width(size).fillMaxHeight()
-                    else Modifier.offset(y = offset).height(size).fillMaxWidth()
-                Column(area) {
-                    header()
-                    if (b.terminalVisible) SingleTerminalScreen(vm) else OuterDashboardScreen(vm, layout.dualPaneAllowed)
-                }
+            if (sidebar > 0 || drawer) Navigation(vm, first,
+                Modifier.width(if (book) layout.before.dp else 248.dp), drawer)
+        } else {
+            val second = layout.after > layout.before
+            val region = when {
+                book -> Modifier.padding(start = (layout.before + layout.gap).dp)
+                horizontal != null -> Modifier.offset(y = if (second) (layout.before + layout.gap).dp else 0.dp)
+                    .height(max(layout.before, layout.after).dp)
+                expanded && tree -> Modifier.padding(start = 248.dp)
+                else -> Modifier
             }
-            expanded && b.terminalVisible -> Row {
-                if (sidebar > 0) Navigation(vm, canSplit, Modifier.width(sidebar.dp))
-                ExpandedWorkbenchScreen(vm, dual, null, 6, header)
-            }
-            else -> Column {
+            if (expanded && tree) Navigation(vm, first, Modifier.width(if (book) layout.before.dp else 248.dp))
+            Column(region.fillMaxSize()) {
                 header()
-                if (b.terminalVisible) SingleTerminalScreen(vm) else OuterDashboardScreen(vm, layout.dualPaneAllowed)
+                Dashboard(vm, first, expanded) { dashboardTree = true }
             }
         }
     }
@@ -123,8 +132,10 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
 }
 
 @Composable
-private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewModel, expanded: Boolean, dualAllowed: Boolean) {
+private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewModel, expanded: Boolean,
+                   tree: Boolean, next: SplitMode, toggleTree: () -> Unit) {
     val b = vm.board
+    val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (home.connected) vm.watch(true)
     }
@@ -135,11 +146,9 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
     val host = remember(credentials.origin) { android.net.Uri.parse(credentials.origin).host.orEmpty() }
     Row(Modifier.fillMaxWidth().height(47.dp).background(colors.surfaceSubtle),
         verticalAlignment = Alignment.CenterVertically) {
-        if (b.terminalVisible) {
-            Tool(Icons.AutoMirrored.Outlined.ArrowBack, "看板", click = b::back)
-            if (expanded) Tool(if (b.tree) Icons.AutoMirrored.Outlined.ViewSidebar else Icons.Outlined.Menu,
-                if (b.tree) "收起树" else "导航树") { b.tree = !b.tree }
-        }
+        if (b.terminalVisible) Tool(Icons.AutoMirrored.Outlined.ArrowBack, "看板", click = b::back)
+        if (expanded) Tool(if (tree) Icons.AutoMirrored.Outlined.ViewSidebar else Icons.Outlined.Menu,
+            if (tree) "收起树" else "导航树", click = toggleTree)
         OrchbeeMark(Modifier.padding(horizontal = 6.dp).size(20.dp))
         Column(Modifier.weight(1f)) {
             Line(if (host.all { it.isDigit() || it == '.' }) host else host.substringBefore('.'), bold = true)
@@ -152,9 +161,17 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
                 Text(time(b.lastSyncAt), style = MaterialTheme.typography.labelSmall, color = colors.textMuted, maxLines = 1)
             }
         }
-        if (b.terminalVisible && expanded && dualAllowed && b.rightPane.terminalId != null)
-            Tool(if (b.dual) Icons.Outlined.Splitscreen else Icons.Outlined.ViewColumn,
-                if (b.dual) "单栏" else "双栏") { b.dual = !b.dual }
+        if (b.terminalVisible && expanded && b.rightPane.terminalId == null && next != SplitMode.SINGLE) {
+            Tool(if (next == SplitMode.HORIZONTAL) Icons.Outlined.ViewColumn else Icons.Outlined.Splitscreen,
+                "选择分屏终端") { b.tree = true }
+        } else if (b.terminalVisible && expanded) {
+            when (next) {
+                SplitMode.HORIZONTAL -> Tool(Icons.Outlined.ViewColumn, "左右分屏") { b.splitMode = next }
+                SplitMode.VERTICAL -> Tool(Icons.Outlined.Splitscreen, "上下分屏") { b.splitMode = next }
+                SplitMode.SINGLE -> if (b.splitMode != SplitMode.SINGLE)
+                    Tool(Icons.Outlined.CropSquare, "单栏") { b.splitMode = next }
+            }
+        }
         Tool(Icons.Outlined.Add, "新建", b.canManage && !vm.working) { b.dialog = NewResourceDialog() }
         Tool(Icons.Outlined.Refresh, "刷新", b.online, vm::refresh)
         Box {
@@ -178,6 +195,18 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
                         permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     else vm.watch(!vm.watching)
                 }, trailingIcon = { Switch(vm.watching, null) }, enabled = home.connected)
+                DropdownMenuItem({ Text("系统电池与应用设置") }, {
+                    settings = false
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        b.notice = "请在系统设置中打开 Orchbee 应用详情"
+                    }
+                })
+                if (vm.watching || Build.BRAND.lowercase() in setOf("oppo", "oneplus", "realme"))
+                    Text("ColorOS 建议在应用耗电管理中允许后台运行与自启动以减少切网断连",
+                        Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                 DropdownMenuItem({ Text("仅提醒阻塞和错误") }, {
                     vm.preferences(!vm.urgentOnly, vm.quiet)
                 }, trailingIcon = { Switch(vm.urgentOnly, null) })
@@ -245,40 +274,44 @@ internal val Status.label get() = when (this) {
 }
 
 @Composable
-fun OuterDashboardScreen(vm: WorkbenchViewModel, dualAllowed: Boolean) {
+private fun Dashboard(vm: WorkbenchViewModel, first: SplitMode, expanded: Boolean, showTree: () -> Unit) {
     val b = vm.board
     val agents = b.snapshot?.agents.orEmpty()
     var nav by remember { mutableStateOf(false) }
-    Box(Modifier.padding(10.dp)) {
+    if (!expanded) Box(Modifier.padding(10.dp)) {
         Segments(listOf("Agents · ${agents.size}", "Workspaces · ${b.snapshot?.workspaces.orEmpty().size}"),
             if (nav) 1 else 0) { nav = it == 1 }
     }
-    if (nav) Navigation(vm, dualAllowed, Modifier.fillMaxWidth())
+    if (!expanded && nav) Navigation(vm, first, Modifier.fillMaxWidth())
     else if (agents.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(Modifier.background(colors.surfaceRaised, card).border(1.dp, colors.borderSubtle, card).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Outlined.Terminal, null, Modifier.size(32.dp), colors.textMuted)
             Text(if (b.online) "暂无 Agent" else "等待同步…")
-            Button({ nav = true }, shape = inset) { Text("浏览工作区") }
+            Button({ if (expanded) showTree() else nav = true }, shape = inset) { Text("浏览工作区") }
         }
-    } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (status in statusOrder) {
-            val group = agents.filter { it.status == status }.sortedByDescending { b.changedAt[it.terminalId] }
-            if (group.isNotEmpty()) item {
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Dot(colors.status(status))
-                    Text(status.label, style = MaterialTheme.typography.labelLarge)
-                    Badge(group.size.toString())
+    } else BoxWithConstraints {
+        LazyVerticalGrid(GridCells.Fixed(if (expanded && maxWidth >= 560.dp) 2 else 1),
+            contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (status in statusOrder) {
+                val group = agents.filter { it.status == status }.sortedByDescending { b.changedAt[it.terminalId] }
+                if (group.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Dot(colors.status(status))
+                        Text(status.label, style = MaterialTheme.typography.labelLarge)
+                        Badge(group.size.toString())
+                    }
                 }
+                items(group) { a -> AgentStatusCard(vm, a, expanded) }
             }
-            items(group) { a -> AgentStatusCard(vm, a) }
         }
     }
 }
 
 @Composable
-private fun AgentStatusCard(vm: WorkbenchViewModel, a: AgentV1) {
+private fun AgentStatusCard(vm: WorkbenchViewModel, a: AgentV1, expanded: Boolean) {
     val b = vm.board
     val tint = colors.status(a.status)
     val urgent = a.status == Status.blocked || a.status == Status.error
@@ -291,7 +324,9 @@ private fun AgentStatusCard(vm: WorkbenchViewModel, a: AgentV1) {
             Line(a.name ?: a.terminalId.takeLast(8), Modifier.weight(1f), true)
             Badge(a.provider)
             Text(time(b.changedAt[a.terminalId] ?: 0), style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
-            Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), colors.textMuted)
+            if (expanded && a.status != Status.blocked && a.terminalId in b.workspace)
+                Tool(Icons.Outlined.Terminal, "打开终端", !vm.working) { b.open(a.terminalId) }
+            else Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), colors.textMuted)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(b.workspace[a.terminalId].orEmpty(), Modifier.weight(1f), color = colors.textSecondary,
@@ -305,7 +340,7 @@ private fun AgentStatusCard(vm: WorkbenchViewModel, a: AgentV1) {
 }
 
 @Composable
-private fun Navigation(vm: WorkbenchViewModel, dual: Boolean, modifier: Modifier) {
+private fun Navigation(vm: WorkbenchViewModel, first: SplitMode, modifier: Modifier, drawer: Boolean = false) {
     val b = vm.board
     var hidden by remember { mutableStateOf(emptySet<String>()) }
     @Composable fun branch(label: String, kind: CollectionKind, id: String, indent: Int) {
@@ -369,16 +404,18 @@ private fun Navigation(vm: WorkbenchViewModel, dual: Boolean, modifier: Modifier
                         Row(Modifier.fillMaxWidth().clip(inset).then(if (selected)
                             Modifier.background(colors.surfaceSelected).stripe(colors.brandAccent, 2) else Modifier),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).height(40.dp).clickable { b.open(id) }.padding(start = 32.dp, end = 8.dp),
+                            Row(Modifier.weight(1f).height(40.dp).clickable { b.open(id); if (drawer) b.tree = false }.padding(start = 32.dp, end = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(Icons.Outlined.Terminal, if (i == 0) "主终端" else "子终端",
                                     Modifier.size(16.dp), if (i == 0) colors.textPrimary else colors.textMuted)
                                 Line(agent?.name ?: id.takeLast(8), Modifier.weight(1f))
                                 Dot(colors.status(agent?.status ?: Status.unknown), agent?.status?.label)
                             }
-                            if (dual && b.active.terminalId != null) Tool(Icons.Outlined.ViewColumn, "分屏打开") {
+                            if (first != SplitMode.SINGLE && b.active.terminalId != null) Tool(
+                                if (first == SplitMode.HORIZONTAL) Icons.Outlined.ViewColumn else Icons.Outlined.Splitscreen,
+                                "分屏打开") {
                                 b.tree = false
-                                b.open(id, true)
+                                b.open(id, split = true, mode = first)
                             }
                         }
                     }

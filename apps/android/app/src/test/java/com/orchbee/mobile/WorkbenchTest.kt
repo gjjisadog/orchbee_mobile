@@ -11,6 +11,61 @@ import java.math.BigInteger
 
 class FoldableLayoutTest {
     private val calc = FoldableLayoutCalculator
+    @Test fun findN6OuterAndFreeform() {
+        for ((width, height) in listOf(380 to 872, 480 to 680, 280 to 240)) {
+            assertEquals(Layout(Posture.OUTER_SINGLE), calc.calculate(width, height, 0))
+        }
+    }
+
+    @Test fun findN6FlatIsOneCanvas() {
+        val flat = calc.hinge(374, 375, horizontal = false, separating = false)
+        assertNull(flat)
+        for ((width, height) in listOf(749 to 826, 826 to 749)) {
+            val layout = calc.calculate(width, height, 0, flat)
+            assertEquals(Posture.INNER_EXPANDED, layout.posture)
+            assertTrue(layout.dualPaneAllowed && layout.stackedAllowed)
+            assertFalse(layout.dockTree)
+        }
+        assertFalse(calc.calculate(659, 519, 0).dualPaneAllowed)
+        assertTrue(calc.calculate(660, 519, 0).dualPaneAllowed)
+        assertFalse(calc.calculate(660, 519, 0).stackedAllowed)
+        assertTrue(calc.calculate(600, 520, 0).stackedAllowed)
+        assertFalse(calc.calculate(919, 749, 0).dockTree)
+        assertTrue(calc.calculate(920, 749, 0).dockTree)
+    }
+
+    @Test fun findN6BookAndFlex() {
+        assertEquals(Layout(Posture.BOOK_VERTICAL, true, 374, 1, 374),
+            calc.calculate(749, 826, 0, calc.hinge(374, 375, false, true)))
+        assertEquals(Layout(Posture.FLEX_HORIZONTAL, false, 373, 3, 373),
+            calc.calculate(826, 749, 0, calc.hinge(373, 376, true, true)))
+    }
+
+    @Test fun splitCycleSkipsUnavailableModes() {
+        assertEquals(SplitMode.HORIZONTAL, SplitMode.SINGLE.next(true, true))
+        assertEquals(SplitMode.VERTICAL, SplitMode.HORIZONTAL.next(true, true))
+        assertEquals(SplitMode.SINGLE, SplitMode.VERTICAL.next(true, true))
+        assertEquals(SplitMode.VERTICAL, SplitMode.SINGLE.next(false, true))
+        assertEquals(SplitMode.SINGLE, SplitMode.HORIZONTAL.next(true, false))
+        assertEquals(SplitMode.SINGLE, SplitMode.SINGLE.next(false, false))
+    }
+
+    @Test fun fontSizesSurviveFoldAndReopen() {
+        val saved = mutableMapOf<Boolean, Int>()
+        val board = WorkbenchController(emptyList(), {}) { inner, size -> saved[inner] = size }
+        assertEquals(12, board.fontSp)
+        board.zoom(-1)
+        board.inner = true
+        assertEquals(14, board.fontSp)
+        board.zoom(2)
+        board.inner = false
+        assertEquals(11, board.fontSp)
+        val reopened = WorkbenchController(emptyList(), {}, saved.getValue(false), saved.getValue(true))
+        assertEquals(11, reopened.fontSp)
+        reopened.inner = true
+        assertEquals(16, reopened.fontSp)
+    }
+
     @Test fun boundary() {
         assertEquals(Posture.OUTER_SINGLE, calc.calculate(599, 800, 0).posture)
         assertEquals(Posture.INNER_EXPANDED, calc.calculate(600, 800, 0).posture)
@@ -157,6 +212,19 @@ class WorkbenchTest {
         assertFalse(b.writable)
         assertEquals(1, sent.filterIsInstance<Input>().size)
     }
+    @Test fun foldingPreservesStreamsAndSelectedSplit() {
+        observe()
+        b.open(other, true)
+        val before = sent.toList()
+        val active = b.active
+        assertEquals(SplitMode.HORIZONTAL, b.visibleMode(true, true))
+        b.splitMode = SplitMode.VERTICAL
+        assertEquals(SplitMode.SINGLE, b.visibleMode(false, false))
+        assertEquals(SplitMode.VERTICAL, b.visibleMode(true, true))
+        assertSame(active, b.active)
+        assertEquals(before, sent)
+    }
+
     @Test fun dualReleaseAndRouting() {
         control()
         b.open(other, true)

@@ -137,7 +137,10 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
         if (bound === credentials) return
         stop()
         rest = BridgeRestClient(credentials)
-        board = WorkbenchController(credentials.device.scopes, ::dispatch)
+        board = WorkbenchController(credentials.device.scopes, ::dispatch,
+            prefs.getInt("outerSp", 12), prefs.getInt("innerSp", 14)) { inner, value ->
+            prefs.edit().putInt(if (inner) "innerSp" else "outerSp", value).apply()
+        }
         board.macros = prefs.getStringSet("commands", null)?.sorted() ?: board.macros
         submitted = emptySet()
         bound = credentials

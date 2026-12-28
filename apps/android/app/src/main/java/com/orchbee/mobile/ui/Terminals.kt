@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
@@ -29,50 +30,61 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
-fun ColumnScope.SingleTerminalScreen(vm: WorkbenchViewModel) {
-    TerminalPane(vm, vm.board.activePane, Modifier.weight(1f))
-    Editor(vm)
-}
-
-@Composable
-fun ExpandedWorkbenchScreen(vm: WorkbenchViewModel, dual: Boolean, left: Int?, gap: Int,
-                            header: @Composable () -> Unit) {
+fun TerminalScreen(vm: WorkbenchViewModel, layout: Layout, mode: SplitMode, sidebar: Int,
+                   header: @Composable () -> Unit) {
     val b = vm.board
-    if (!dual) Column { header(); SingleTerminalScreen(vm) }
-    else if (left == null) Column {
-        header()
-        Row(Modifier.weight(1f)) {
-            TerminalPane(vm, PaneSlot.LEFT, Modifier.weight(1f))
-            Spacer(Modifier.width(gap.dp))
-            TerminalPane(vm, PaneSlot.RIGHT, Modifier.weight(1f))
-        }
-        Editor(vm)
-    } else Row {
-        for (slot in PaneSlot.entries) {
-            if (slot == PaneSlot.RIGHT) Spacer(Modifier.width(gap.dp))
-            Column(if (slot == PaneSlot.LEFT) Modifier.width(left.dp) else Modifier.weight(1f)) {
-                if (slot == b.activePane) header()
-                TerminalPane(vm, slot, Modifier.weight(1f))
-                if (slot == b.activePane) Editor(vm)
+    val book = layout.posture == Posture.BOOK_VERTICAL
+    val flex = layout.posture == Posture.FLEX_HORIZONTAL
+    val fallback = layout.posture == Posture.OUTER_SINGLE && layout.before + layout.after > 0
+    val singleBook = book && mode == SplitMode.SINGLE
+    val region = when {
+        singleBook -> Modifier.padding(start = (layout.before + layout.gap).dp)
+        fallback -> Modifier.offset(y = if (layout.after > layout.before) (layout.before + layout.gap).dp else 0.dp)
+            .height(maxOf(layout.before, layout.after).dp)
+        else -> Modifier.padding(start = sidebar.dp)
+    }
+    val controls = when {
+        !book || singleBook -> Modifier
+        b.activePane == PaneSlot.LEFT -> Modifier.padding(end = (layout.after + layout.gap + 4).dp)
+        else -> Modifier.padding(start = (layout.before + layout.gap + 4).dp)
+    }
+    Column(region.fillMaxSize()) {
+        if (!flex && !fallback) Column(controls) { header() }
+        val area = if (flex) Modifier.height((layout.before - 8).dp) else Modifier.weight(1f)
+        BoxWithConstraints(area.fillMaxWidth()) {
+            // Keep each AndroidView at the same composition site even when its pane is hidden.
+            for (slot in PaneSlot.entries) {
+                val left = slot == PaneSlot.LEFT
+                val pane = when (mode) {
+                    SplitMode.SINGLE -> if (slot == b.activePane) Modifier.fillMaxSize()
+                        else Modifier.layout { _, _ -> layout(0, 0) {} }
+                    SplitMode.VERTICAL -> Modifier.align(if (left) Alignment.TopStart else Alignment.BottomStart)
+                        .height((maxHeight / 2 - 3.dp).coerceAtLeast(0.dp))
+                    SplitMode.HORIZONTAL -> Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
+                        .width(if (!book) maxWidth / 2 - 3.dp else (if (left) layout.before else layout.after).dp - 4.dp)
+                        .fillMaxHeight()
+                }
+                TerminalPane(vm, slot, pane)
             }
         }
-    }
-}
-
-@Composable
-fun FlexModeScreen(vm: WorkbenchViewModel, layout: Layout) {
-    val b = vm.board
-    // Keep the editor mounted when IME insets force a one-region layout.
-    val flex = layout.posture == Posture.FLEX_HORIZONTAL
-    val offset = if (!flex && layout.after > layout.before) layout.before + layout.gap else 0
-    val height = if (flex) layout.before + layout.gap + layout.after else maxOf(layout.before, layout.after)
-    Column(Modifier.offset(y = offset.dp).height(height.dp)) {
-        TerminalPane(vm, b.activePane, if (flex) Modifier.height(layout.before.dp) else Modifier.weight(1f))
-        Spacer(Modifier.height(if (flex) layout.gap.dp else 0.dp))
-        Column((if (flex) Modifier.height(layout.after.dp) else Modifier).verticalScroll(rememberScrollState())) {
-            if (flex && layout.after >= 160) Text("活动目标 · ${b.active.terminalId?.takeLast(8)} · ${b.connectionState}")
-            Editor(vm, layout.compact || layout.after < 220, layout.after < 192)
-            b.notice?.let { Notice(it) { b.notice = null } }
+        if (flex) Spacer(Modifier.height((layout.gap + 8).dp))
+        Column(if (flex || fallback) Modifier.verticalScroll(rememberScrollState()) else controls) {
+            if (flex && layout.after >= 160) {
+                val agents = b.snapshot?.agents.orEmpty()
+                val current = agents.find { it.terminalId == b.active.terminalId }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Line("活动目标 · ${current?.name ?: b.active.terminalId?.takeLast(8)} · ${b.connectionState}")
+                    for (agent in agents) if (agent.status == Status.blocked && agent.terminalId != b.active.terminalId) {
+                        TextButton({
+                            if (b.pane(b.activePane.other).terminalId == agent.terminalId) b.select(b.activePane.other)
+                            else b.open(agent.terminalId)
+                        }) { Badge("待确认 · ${agent.name ?: agent.terminalId.takeLast(8)}", colors.blocked) }
+                    }
+                }
+            }
+            Editor(vm, (flex || fallback) && layout.after < 220, (flex || fallback) && layout.after < 192)
+            if (flex || fallback) b.notice?.let { Notice(it) { b.notice = null } }
         }
     }
 }
@@ -175,7 +187,10 @@ private fun TerminalPane(vm: WorkbenchViewModel, slot: PaneSlot, modifier: Modif
                         focus.requestFocus()
                         var scale = 1f
                         var pinch = false
-                        var delta = 0f
+                        var delta: Float
+                        var dx: Float
+                        var moved = false
+                        var longPress = false
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.size > 1) {
@@ -187,14 +202,20 @@ private fun TerminalPane(vm: WorkbenchViewModel, slot: PaneSlot, modifier: Modif
                                 }
                                 event.changes.forEach { it.consume() }
                             }
-                            delta = event.changes.first().position.y - down.position.y
+                            val pointer = event.changes.first()
+                            dx = pointer.position.x - down.position.x
+                            delta = pointer.position.y - down.position.y
+                            if (!moved && pointer.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)
+                                longPress = true
+                            if ((pointer.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         } while (event.changes.any { it.pressed })
-                        if (!pinch && abs(delta) > 56.dp.toPx()) scrolling(ViewScroll(
+                        if (!pinch && !longPress && selection.isEmpty() && abs(delta) > 80.dp.toPx() &&
+                            abs(delta) > abs(dx) * 1.5f) scrolling(ViewScroll(
                             if (delta < 0) ScrollDirection.up else ScrollDirection.down,
                             (abs(delta) / 20.dp.toPx()).toInt().coerceIn(1, 100)))
                     }
                 }
-            Box(surface) {
+            Box(surface.background(colors.surfaceCanvas)) {
                 TerminalWebView(p.latestFrame, Modifier.fillMaxSize(), slot.name.lowercase(),
                     readOnly = !active || !b.writable, fontSp = b.fontSp,
                     onRendererGone = { if (b.pane(slot).sid == p.sid) b.release(slot) },

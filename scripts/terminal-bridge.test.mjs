@@ -9,7 +9,7 @@ test("terminal accepts only current messages, coalesces frames and never echoes 
   const messages = [], writes = [];
   let receive, onKey, options;
   class Terminal {
-    constructor() { this.options = options = {}; }
+    constructor(config) { this.options = options = config; }
     parser = { registerOscHandler() {} };
     open() {}
     resize() {}
@@ -36,10 +36,11 @@ test("terminal accepts only current messages, coalesces frames and never echoes 
   for (const invalid of [{width:4097}, {height:0}, {bytes:"!"}, {full:false}])
     receive({...screen, payload:{...screen.payload, screen:{...screen.payload.screen,...invalid}}});
   assert.equal(writes.length, 0);
-  assert.equal(options.theme.background, "#1E1E1E");
+  assert.equal(options.allowTransparency, true);
+  assert.equal(options.theme.background, "#00000000");
   assert.equal(options.theme.cursor, "#FFD236");
   receive({...fixtures[3], payload:{fontSp:13, theme:"light"}});
-  assert.equal(options.theme.background, "#FCFCFC");
+  assert.equal(options.theme.background, "#00000000");
   assert.equal(options.theme.cursor, "#0D6A7D");
   assert.equal(options.fontSize, 13);
   for (const seq of ["5", "6", "7"]) {

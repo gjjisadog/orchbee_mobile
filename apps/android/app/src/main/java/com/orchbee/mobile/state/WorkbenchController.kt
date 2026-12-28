@@ -8,6 +8,15 @@ import java.util.UUID
 
 enum class ConnectionState { CONNECTING, CONNECTED, RECONNECTING, OFFLINE, AUTH_REVOKED }
 enum class EventAction { IGNORE, REFRESH, RECONNECT }
+enum class SplitMode {
+    SINGLE, HORIZONTAL, VERTICAL;
+
+    fun next(horizontal: Boolean, vertical: Boolean): SplitMode = when {
+        this == SINGLE && horizontal -> HORIZONTAL
+        this != VERTICAL && vertical -> VERTICAL
+        else -> SINGLE
+    }
+}
 enum class PaneSlot { LEFT, RIGHT;
     val other get() = if (this == LEFT) RIGHT else LEFT
 }
@@ -51,7 +60,9 @@ private fun WsRequestV1.byteCount() = when (this) {
 }
 
 // UI actions and socket callbacks are serialized on the main dispatcher.
-class WorkbenchController(val scopes: List<DeviceScope>, val dispatch: (WsRequestV1) -> Unit) {
+class WorkbenchController(val scopes: List<DeviceScope>, val dispatch: (WsRequestV1) -> Unit,
+    outerFont: Int = 12, innerFont: Int = 14, private val saveFont: (Boolean, Int) -> Unit = { _, _ -> }
+) {
     var connectionState by mutableStateOf(ConnectionState.OFFLINE)
     var lastSyncAt by mutableLongStateOf(0)
     var snapshot by mutableStateOf<SnapshotV1?>(null)
@@ -70,15 +81,17 @@ class WorkbenchController(val scopes: List<DeviceScope>, val dispatch: (WsReques
         private set
     var draftsByTerminalId by mutableStateOf(emptyMap<String, String>())
         private set
-    var fontSp by mutableIntStateOf(13)
-        private set
+    private var outerSp by mutableIntStateOf(outerFont.coerceIn(10, 24))
+    private var innerSp by mutableIntStateOf(innerFont.coerceIn(10, 24))
+    var inner by mutableStateOf(false)
+    val fontSp get() = if (inner) innerSp else outerSp
     var macros by mutableStateOf(listOf("git status", "clear"))
     var dialog by mutableStateOf<Dialog?>(null)
     var notice by mutableStateOf<String?>(null)
     var terminalVisible by mutableStateOf(false)
         private set
-    var dual by mutableStateOf(false)
-    var tree by mutableStateOf(true)
+    var splitMode by mutableStateOf(SplitMode.SINGLE)
+    var tree by mutableStateOf(false)
     var direct by mutableStateOf(false)
     private val router = HardwareKeyRouter()
     var ctrl by mutableStateOf(false)
@@ -94,7 +107,11 @@ class WorkbenchController(val scopes: List<DeviceScope>, val dispatch: (WsReques
     private fun set(slot: PaneSlot, p: Pane) {
         if (slot == PaneSlot.LEFT) leftPane = p else rightPane = p
     }
-    fun zoom(delta: Int) { fontSp = (fontSp + delta).coerceIn(10, 24) }
+    fun zoom(delta: Int) {
+        val value = (fontSp + delta).coerceIn(10, 24)
+        if (inner) innerSp = value else outerSp = value
+        saveFont(inner, value)
+    }
     fun draft(target: String, value: String) { draftsByTerminalId = draftsByTerminalId + (target to value) }
     fun modifiers(ctrlKey: Boolean? = null) {
         when (ctrlKey) {
@@ -182,10 +199,16 @@ class WorkbenchController(val scopes: List<DeviceScope>, val dispatch: (WsReques
             activePane = slot
         }
     }
-    fun open(target: String, split: Boolean = false) {
+    fun visibleMode(horizontal: Boolean, vertical: Boolean): SplitMode = when {
+        rightPane.terminalId == null -> SplitMode.SINGLE
+        splitMode == SplitMode.VERTICAL && vertical -> SplitMode.VERTICAL
+        splitMode == SplitMode.HORIZONTAL && horizontal -> SplitMode.HORIZONTAL
+        else -> SplitMode.SINGLE
+    }
+    fun open(target: String, split: Boolean = false, mode: SplitMode = SplitMode.HORIZONTAL) {
         if (target !in workspace) return
         val slot = if (split && active.terminalId != null) activePane.other else activePane
-        if (split && active.terminalId != null) dual = true
+        if (split && active.terminalId != null) splitMode = mode
         if (pane(slot).terminalId != target) {
             if (slot == activePane) modifiers()
             detach(slot)

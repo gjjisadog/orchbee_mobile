@@ -2,6 +2,7 @@ package com.orchbee.mobile.ui
 
 import android.app.Application
 import android.os.Bundle
+import android.os.Build
 import android.content.Intent
 import com.orchbee.mobile.notify.*
 import android.view.WindowManager
@@ -35,6 +36,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) review(intent)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             com.orchbee.mobile.ui.theme.OrchbeeTheme(this) {

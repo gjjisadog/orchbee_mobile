@@ -70,7 +70,13 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
                 }, style = MaterialTheme.typography.labelLarge)
         }
     }
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+    Row(Modifier.fillMaxWidth()
+        .systemGestureExclusion { androidx.compose.ui.geometry.Rect(0f, 0f, edge, it.size.height.toFloat()) }
+        .systemGestureExclusion {
+            val right = it.size.width.toFloat()
+            androidx.compose.ui.geometry.Rect(right - edge, 0f, right, it.size.height.toFloat())
+        }.padding(horizontal = 10.dp).horizontalScroll(rememberScrollState())) {
         button("Esc") { b.key(Fixed(Key.esc)) }
         button("Tab") { b.key(Fixed(Key.tab)) }
         button("Ctrl", b.ctrl) { b.modifiers(true) }
