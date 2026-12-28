@@ -376,13 +376,18 @@ export class TerminalMux {
     );
     return run;
   }
-  guardedAgentSend(terminalId: string, text: string) {
+  guardedAgentSend(terminalId: string, text: string, check?: () => void) {
     return this.exclusive(terminalId, async () => {
       this.available(terminalId);
+      check?.();
       return this.client.sendAgent(terminalId, text);
     });
   }
-  guardedAgentSendKeys(terminalId: string, request: p.SendKeysRequest) {
+  guardedAgentSendKeys(
+    terminalId: string,
+    request: p.SendKeysRequest,
+    check?: () => void,
+  ) {
     return this.exclusive(terminalId, async () => {
       this.available(terminalId);
       const req = input(p.SendKeysRequest, request);
@@ -393,6 +398,7 @@ export class TerminalMux {
         a.sequence !== req.expectedSequence
       )
         throw new BridgeError("CONFLICT");
+      check?.();
       return this.client.sendAgentKeys(terminalId, req.keys);
     });
   }

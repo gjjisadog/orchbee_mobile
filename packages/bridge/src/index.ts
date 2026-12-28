@@ -7,3 +7,4 @@ export * from "./session/projector.js";
 export * from "./session/event-hub.js";
 export * from "./session/terminal-mux.js";
 export type { Push } from "./session/screens.js";
+export { serve } from "./http/server.js";

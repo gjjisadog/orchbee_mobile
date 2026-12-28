@@ -38,6 +38,9 @@ export class EventHub {
   private version = 0;
   private opened = false;
   constructor(private client: Source) {}
+  get sessionId() {
+    return this.opened ? this.session : undefined;
+  }
   get ready() {
     return this.opened;
   }
