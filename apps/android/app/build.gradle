@@ -20,6 +20,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     buildFeatures { compose true }
+    testOptions.unitTests.all {
+        inputs.files(rootProject.file('../../scripts/test-android-bridge.mjs'),
+            rootProject.file('../../packages/bridge/dist'), rootProject.file('../../packages/protocol/dist'))
+    }
     sourceSets.test.resources.srcDir rootProject.file('../../packages/protocol/fixtures')
 }
 

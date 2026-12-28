@@ -1,6 +1,10 @@
 package com.orchbee.mobile.state
 
 import android.app.Application
+import android.content.Intent
+import android.os.SystemClock
+import com.orchbee.mobile.notify.*
+import java.time.LocalTime
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +18,102 @@ import kotlinx.coroutines.sync.withLock
 
 class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("macros", 0)
+    private val notifier = OrchbeeNotifier(app)
+    private val service = Intent(app, WatchForegroundService::class.java)
+    private val policy = NotificationPolicy()
+    private var visible = false
+    private var timer: Job? = null
+    private var review: Pair<String, String>? = null
+    var watching by mutableStateOf(false)
+        private set
+    var urgentOnly by mutableStateOf(prefs.getBoolean("urgent", false))
+        private set
+    var quiet by mutableStateOf(prefs.getBoolean("quiet", false))
+        private set
+
+    fun preferences(urgent: Boolean, night: Boolean) {
+        urgentOnly = urgent
+        quiet = night
+        if (urgent) policy.discardDone()
+        prefs.edit().putBoolean("urgent", urgent).putBoolean("quiet", night).apply()
+    }
+
+    fun watch(enable: Boolean) {
+        if (enable && runner?.isActive != true) {
+            board.notice = "请先重新连接，目前仅前台监看"
+            return
+        }
+        if (!enable || !visible || !notifier.allowed()) {
+            WatchForegroundService.listener = null
+            watching = false
+            getApplication<Application>().stopService(service)
+            if (enable) board.notice = "请允许通知并开启监看渠道，目前仅前台监看"
+            return
+        }
+        WatchForegroundService.listener = { active, reason ->
+            watching = active
+            if (!active) {
+                WatchForegroundService.listener = null
+                if (reason != null) board.notice = "$reason，目前仅前台监看"
+                if (!visible) stop()
+            }
+        }
+        try {
+            getApplication<Application>().startForegroundService(service)
+        } catch (_: IllegalStateException) {
+            WatchForegroundService.listener?.invoke(false, "系统禁止启动后台监看")
+        } catch (_: SecurityException) {
+            WatchForegroundService.listener?.invoke(false, "系统权限受限")
+        }
+    }
+
+    fun background() {
+        visible = false
+        board.suspendTerminals()
+        dismiss()
+        if (!watching || !notifier.allowed()) stop()
+    }
+
+    fun review(session: String, target: String) {
+        review = session to target
+        if (::board.isInitialized && board.online) locate()
+    }
+
+    private fun locate() {
+        val (session, target) = review ?: return
+        review = null
+        dismiss()
+        board.release()
+        if (session == board.snapshot?.sessionId && target in board.workspace) {
+            board.open(target)
+            board.history(board.activePane, null)
+        } else board.notice = "目标已失效，请刷新看板"
+    }
+
+    private fun sync(data: SnapshotV1, baseline: Boolean) {
+        if (watching && !notifier.allowed()) {
+            board.notice = "通知已关闭，目前仅前台监看"
+            watch(false)
+            if (!visible) { stop(); return }
+        }
+        val now = SystemClock.elapsedRealtime()
+        val notices = policy.update(data.sessionId, data.agents, now, LocalTime.now().hour,
+            baseline, urgentOnly, if (quiet) 22 else 0, if (quiet) 8 else 0, foreground = visible || !watching)
+        for (n in notices) notifier.post(data.sessionId, n)
+        timer?.cancel()
+        policy.due?.let { due ->
+            timer = viewModelScope.launch {
+                delay(due - now)
+                policy.flush(SystemClock.elapsedRealtime())?.let {
+                    if (!visible && watching) notifier.post(data.sessionId, it)
+                }
+            }
+        }
+        locate()
+    }
+
+    override fun onCleared() = stop()
+
     private var runner: Job? = null
     private var socket: BridgeWsClient.Connection? = null
     private lateinit var rest: BridgeRestClient
@@ -47,6 +147,9 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putStringSet("commands", board.macros.toSet()).apply()
     }
     fun stop() {
+        watch(false)
+        timer?.cancel()
+        policy.clear().forEach { notifier.post("", it) }
         if (::board.isInitialized) {
             board.release()
             board.invalidate(ConnectionState.OFFLINE)
@@ -60,6 +163,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fail(ws: BridgeWsClient.Connection, e: Exception? = null) {
         if (socket !== ws) return
+        policy.discardDone()
         val revoked = e is HttpFailure && e.status == 401
         board.invalidate(if (revoked) ConnectionState.AUTH_REVOKED else ConnectionState.RECONNECTING)
         dismiss()
@@ -68,6 +172,9 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun start(credentials: Credentials, expired: () -> Unit) {
+        visible = true
+        board.resumeTerminals()
+        if (watching && !notifier.allowed()) watch(true)
         if (runner?.isActive == true) return
         runner = viewModelScope.launch {
             BridgeWsClient(credentials).run({ state ->
@@ -107,6 +214,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
                     check(send(sub) is Ack)
                     if (socket !== ws) return@run
                     board.restore()
+                    sync(initial.snapshot, true)
                     for (tick in refreshes) {
                         delay(180)
                         refreshes.tryReceive()
@@ -114,6 +222,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
                         if (socket !== ws) return@run
                         check(data.snapshot.sessionId == hello.sessionId && data.snapshot.cursor.epoch == sub.after.epoch)
                         board.merge(data.snapshot, data.etag)
+                        sync(data.snapshot, false)
                         submitted = submitted.intersect(data.snapshot.agents.toSet())
                     }
                 } catch (e: Exception) {
@@ -121,6 +230,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
                     fail(ws, e)
                 }
             }
+            watch(false)
         }
     }
 

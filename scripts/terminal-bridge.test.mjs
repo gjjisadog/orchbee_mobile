@@ -23,6 +23,7 @@ test("terminal accepts only current messages, coalesces frames and never echoes 
     ResizeObserver: class { observe() {} },
     document: {getElementById: () => host, body: {style:{}}},
     window: {
+      scrollTo() {},
       addEventListener(_, fn) { receive = msg => fn({data: JSON.stringify(msg)}); },
       Orchbee: {postMessage(data) { messages.push(JSON.parse(data)); }},
     },

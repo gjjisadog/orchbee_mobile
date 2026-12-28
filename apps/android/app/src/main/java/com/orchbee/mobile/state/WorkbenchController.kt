@@ -146,8 +146,18 @@ class WorkbenchController(val scopes: List<DeviceScope>, val dispatch: (WsReques
         etag = tag
         if (online) restore()
     }
+    private var suspended = false
+    fun suspendTerminals() {
+        suspended = true
+        for (slot in PaneSlot.entries) detach(slot)
+    }
+    fun resumeTerminals() {
+        suspended = false
+        if (online) restore()
+    }
     fun restore() {
         connectionState = ConnectionState.CONNECTED
+        if (suspended) return
         for (slot in PaneSlot.entries) {
             val p = pane(slot)
             if (p.terminalId == null) continue

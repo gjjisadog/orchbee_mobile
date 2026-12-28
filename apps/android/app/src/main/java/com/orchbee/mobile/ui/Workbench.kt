@@ -1,6 +1,8 @@
 package com.orchbee.mobile.ui
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -32,7 +34,7 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> if (home.connected) vm.start(credentials) { home.expired() }
-                Lifecycle.Event.ON_STOP -> if (!activity.isChangingConfigurations) vm.stop()
+                Lifecycle.Event.ON_STOP -> if (!activity.isChangingConfigurations) vm.background()
                 else -> Unit
             }
         }
@@ -113,6 +115,9 @@ fun ConnectedHomeShell(credentials: Credentials, home: HomeModel, vm: WorkbenchV
 @Composable
 private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewModel, expanded: Boolean, dualAllowed: Boolean) {
     val b = vm.board
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (home.connected) vm.watch(true)
+    }
     var settings by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<String?>(null) }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -132,6 +137,18 @@ private fun Header(credentials: Credentials, home: HomeModel, vm: WorkbenchViewM
         Box {
             TextButton({ settings = true }) { Text("设置") }
             DropdownMenu(settings, { settings = false }) {
+                DropdownMenuItem({ Text("后台持续监看") }, {
+                    settings = false
+                    if (!vm.watching && android.os.Build.VERSION.SDK_INT >= 33)
+                        permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    else vm.watch(!vm.watching)
+                }, trailingIcon = { Switch(vm.watching, null) }, enabled = home.connected)
+                DropdownMenuItem({ Text("仅提醒阻塞和错误") }, {
+                    vm.preferences(!vm.urgentOnly, vm.quiet)
+                }, trailingIcon = { Switch(vm.urgentOnly, null) })
+                DropdownMenuItem({ Text("夜间静默 22:00–08:00") }, {
+                    vm.preferences(vm.urgentOnly, !vm.quiet)
+                }, trailingIcon = { Switch(vm.quiet, null) })
                 DropdownMenuItem({ Text(if (home.connected) "断开" else "重新连接") }, {
                     settings = false
                     home.connected = !home.connected

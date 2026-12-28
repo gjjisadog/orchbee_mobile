@@ -10,7 +10,7 @@ import type { Device } from "./store.js";
 import { terminal } from "./rest.js";
 import { audit, failure } from "./audit.js";
 
-function sender(ws: WebSocket, close: (code: number) => void) {
+export function sender(ws: WebSocket, close: (code: number) => void) {
   type Item = {
     text: string;
     size: number;
@@ -67,8 +67,8 @@ function sender(ws: WebSocket, close: (code: number) => void) {
         break;
       }
     }
+    if (bytes + size > p.MAX_CONN_QUEUE_BYTES) return close(1013);
     bytes += size;
-    if (bytes > p.MAX_CONN_QUEUE_BYTES) return close(1013);
     queue.splice(index, 0, item);
     drain();
   };

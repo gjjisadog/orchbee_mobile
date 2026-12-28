@@ -123,6 +123,21 @@ class WorkbenchTest {
         stream(req.sid, Mode.control)
         assertTrue(b.writable)
     }
+    @Test fun backgroundWatchesEventsWithoutControlOrFrames() {
+        control()
+        val old = b.active.sid
+        b.suspendTerminals()
+        assertTrue(b.online)
+        assertFalse(b.writable)
+        assertEquals(old, sent.filterIsInstance<Release>().single().sid)
+        assertEquals(old, sent.filterIsInstance<Unsubscribe>().single().sid)
+        b.merge(snapshot, tag)
+        assertNull(b.active.sid)
+        b.resumeTerminals()
+        assertNotEquals(old, b.active.sid)
+        stream(b.active.sid!!, Mode.observe)
+        assertEquals(ControlState.READ_ONLY, b.active.controlState)
+    }
     @Test fun exactCursor() {
         val sub = b.baseline(hello, snapshot, tag)
         assertEquals("9007199254740993", sub.after.sequence.value)

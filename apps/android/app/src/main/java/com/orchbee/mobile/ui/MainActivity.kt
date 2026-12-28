@@ -2,6 +2,8 @@ package com.orchbee.mobile.ui
 
 import android.app.Application
 import android.os.Bundle
+import android.content.Intent
+import com.orchbee.mobile.notify.*
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,8 +23,18 @@ import javax.net.ssl.SSLException
 class MainActivity : ComponentActivity() {
     private val model by viewModels<HomeModel>()
     private val workbench by viewModels<com.orchbee.mobile.state.WorkbenchViewModel>()
+    private fun review(intent: Intent) {
+        if (intent.action != "review") return
+        workbench.review(intent.getStringExtra(EXTRA_SESSION_ID) ?: return,
+            intent.getStringExtra(EXTRA_TERMINAL_ID) ?: return)
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        review(intent)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) review(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
