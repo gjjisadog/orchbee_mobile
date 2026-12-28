@@ -1,0 +1,284 @@
+package com.orchbee.mobile.state
+
+import android.app.Application
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.orchbee.mobile.net.*
+import com.orchbee.mobile.net.BridgeWsClient.State
+import com.orchbee.mobile.protocol.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("macros", 0)
+    private var runner: Job? = null
+    private var socket: BridgeWsClient.Connection? = null
+    private lateinit var rest: BridgeRestClient
+    private val refreshes = Channel<Unit>(Channel.CONFLATED)
+    private val changes = Mutex()
+    lateinit var board: WorkbenchController
+        private set
+    var working by mutableStateOf(false)
+        private set
+    var detail by mutableStateOf<AgentV1?>(null)
+        private set
+    var context by mutableStateOf<ReadAgent?>(null)
+        private set
+    var result by mutableStateOf<String?>(null)
+        private set
+    private var submitted = emptySet<AgentV1>()
+
+    var bound by mutableStateOf<Credentials?>(null)
+        private set
+    fun bind(credentials: Credentials) {
+        if (bound === credentials) return
+        stop()
+        rest = BridgeRestClient(credentials)
+        board = WorkbenchController(credentials.device.scopes, ::dispatch)
+        board.macros = prefs.getStringSet("commands", null)?.sorted() ?: board.macros
+        submitted = emptySet()
+        bound = credentials
+    }
+    fun macros(values: List<String>) {
+        board.macros = values.distinct()
+        prefs.edit().putStringSet("commands", board.macros.toSet()).apply()
+    }
+    fun stop() {
+        if (::board.isInitialized) {
+            board.release()
+            board.invalidate(ConnectionState.OFFLINE)
+        }
+        dismiss()
+        socket = null
+        runner?.cancel()
+        runner = null
+    }
+    fun refresh() { refreshes.trySend(Unit) }
+
+    private fun fail(ws: BridgeWsClient.Connection, e: Exception? = null) {
+        if (socket !== ws) return
+        val revoked = e is HttpFailure && e.status == 401
+        board.invalidate(if (revoked) ConnectionState.AUTH_REVOKED else ConnectionState.RECONNECTING)
+        dismiss()
+        socket = null
+        ws.end.complete(if (revoked) State.PairAgain else State.Offline)
+    }
+
+    fun start(credentials: Credentials, expired: () -> Unit) {
+        if (runner?.isActive == true) return
+        runner = viewModelScope.launch {
+            BridgeWsClient(credentials).run({ state ->
+                when (state) {
+                    State.Connecting -> board.invalidate(if (board.snapshot == null) ConnectionState.CONNECTING else ConnectionState.RECONNECTING)
+                    State.Online -> Unit
+                    State.Offline -> board.invalidate(ConnectionState.RECONNECTING)
+                    State.PairAgain -> { board.invalidate(ConnectionState.AUTH_REVOKED); expired() }
+                    else -> {
+                        board.invalidate(ConnectionState.OFFLINE)
+                        board.notice = when (state) {
+                            State.TlsError -> "证书验证失败"
+                            State.ProtocolError -> "协议不兼容"
+                            else -> "无访问权限"
+                        }
+                    }
+                }
+            }) { hello ->
+                val ws = this
+                socket = ws
+                end.invokeOnCompletion { viewModelScope.launch { fail(ws) } }
+                onEvent = { msg ->
+                    viewModelScope.launch {
+                        if (socket === ws) {
+                            when (board.event(msg)) {
+                                EventAction.RECONNECT -> fail(ws)
+                                EventAction.REFRESH -> refresh()
+                                EventAction.IGNORE -> Unit
+                            }
+                        }
+                    }
+                }
+                try {
+                    val initial = rest.snapshot()
+                    if (socket !== ws) return@run
+                    val sub = board.baseline(hello, initial.snapshot, initial.etag)
+                    check(send(sub) is Ack)
+                    if (socket !== ws) return@run
+                    board.restore()
+                    for (tick in refreshes) {
+                        delay(180)
+                        refreshes.tryReceive()
+                        val data = rest.snapshot()
+                        if (socket !== ws) return@run
+                        check(data.snapshot.sessionId == hello.sessionId && data.snapshot.cursor.epoch == sub.after.epoch)
+                        board.merge(data.snapshot, data.etag)
+                        submitted = submitted.intersect(data.snapshot.agents.toSet())
+                    }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    fail(ws, e)
+                }
+            }
+        }
+    }
+
+    private fun dispatch(request: WsRequestV1) {
+        val ws = socket ?: return
+        if (request is Subscribe) ws.listen(request.sid) { push ->
+            viewModelScope.launch {
+                if (socket === ws) {
+                    board.push(push)
+                    if (push is StreamClosed) { ws.forget(push.sid); refresh() }
+                    if (push is Reset && push.reason == "overload") fail(ws)
+                    if (push is Opened || push is Reset) {
+                        delay(5000)
+                        if (socket === ws && PaneSlot.entries.any {
+                            val p = board.pane(it)
+                            p.sid == push.sid && p.streamId == push.streamId && p.stale
+                        }) fail(ws)
+                    }
+                }
+            }
+        }
+        if (request is Unsubscribe) ws.forget(request.sid)
+        viewModelScope.launch {
+            try {
+                suspend fun transmit() {
+                    if (socket !== ws) return
+                    if (request is Acquire && (board.active.sid != request.sid ||
+                            board.active.controlState != ControlState.REQUESTING)) return
+                    val response = ws.send(request)
+                    if (socket !== ws) return
+                    if (response is WsError && (request is Release || request is Unsubscribe) &&
+                        response.code !in listOf(ErrorCode.STALE_WRITE, ErrorCode.NOT_FOUND)) fail(ws)
+                    else {
+                        board.reply(request, response)
+                        if (request is Release && response is WsError && board.active.sid == request.sid &&
+                            board.active.stale) fail(ws)
+                    }
+                }
+                if (request is Subscribe || request is Acquire || request is Release || request is Unsubscribe)
+                    changes.withLock { transmit() }
+                else transmit()
+            } catch (e: Exception) { fail(ws, e) }
+        }
+    }
+
+    fun dismiss() { detail = null; context = null; result = null }
+    fun inspect(agent: AgentV1) {
+        board.release()
+        dismiss()
+        detail = agent
+        if (agent in submitted) result = "已提交，请核实状态变化"
+        val ws = socket ?: return
+        if (agent.status != Status.blocked) return
+        viewModelScope.launch {
+            try {
+                val read = rest.read(agent.terminalId, ReadAgentRequest(40))
+                if (socket === ws && detail === agent) context = read
+            } catch (e: Exception) {
+                if (e is HttpFailure && e.status == 401) fail(ws, e)
+                if (detail === agent) result = "无法读取问题，请打开终端"
+            }
+        }
+    }
+
+    fun history(slot: PaneSlot) {
+        val p = board.pane(slot)
+        val ws = socket ?: return
+        val id = p.terminalId ?: return
+        board.history(slot, "正在读取…")
+        viewModelScope.launch {
+            val text = try { rest.read(id, ReadAgentRequest(500)).text }
+            catch (e: Exception) {
+                if (e is HttpFailure && e.status == 401) fail(ws, e)
+                "无法读取历史"
+            }
+            if (socket === ws && board.pane(slot).sid == p.sid && board.pane(slot).viewingHistory)
+                board.history(slot, text)
+        }
+    }
+
+    private fun operation(agent: AgentV1? = null, block: suspend (String) -> String?) {
+        val ws = socket ?: return
+        if (!board.online || working || (if (agent == null) !board.canManage else !board.canWrite)) return
+        val tag = board.etag
+        working = true
+        viewModelScope.launch {
+            try {
+                val message = try { block(tag) }
+                catch (e: HttpFailure) {
+                    when (e.status) {
+                        401 -> { fail(ws, e); null }
+                        409 -> {
+                            if (socket === ws && agent != null) submitted = submitted - agent
+                            "目标或状态已变化，已请求刷新，请重新核实"
+                        }
+                        403 -> "没有权限或程序不在允许列表"
+                        else -> "请求失败 · ${e.status}，请手工核实，未重发"
+                    }
+                } catch (_: IllegalArgumentException) { "参数不合法，请检查名称或输入长度" }
+                catch (_: Exception) { "结果未知，请手工核实，未重发" }
+                if (socket === ws && message != null) {
+                    board.notice = message
+                    if (agent != null && detail === agent) result = message
+                    refresh()
+                }
+            } finally { working = false }
+        }
+    }
+    fun submit(agent: AgentV1, action: Approval? = null, text: String = "") {
+        val read = context
+        val connection = socket
+        if (detail !== agent || agent in submitted || result != null || board.active.leaseId != null) return
+        operation(agent) { tag ->
+            val id = agent.terminalId
+            val latest = if (action != null) rest.read(id, ReadAgentRequest(40)) else null
+            if (socket !== connection) return@operation null
+            val current = rest.agent(id)
+            if (socket !== connection || !board.online || detail !== agent || board.etag != tag || agent != current ||
+                agent !in board.snapshot!!.agents || board.active.leaseId != null ||
+                (if (action == null) agent.status == Status.blocked || text.isBlank()
+                else read == null || latest == null || !ApprovalParser.validate(agent, read, current, latest, action)))
+                return@operation "目标或问题已变化，已拦截并请求刷新"
+            submitted = submitted.filterNot { it.terminalId == id }.toSet() + agent
+            val accepted = if (action == null) {
+                rest.send(id, SendAgentRequest(text), tag).inputStatus == InputStatus.accepted
+            } else {
+                val receipt = rest.sendKeys(id, SendKeysRequest(action.keys, agent.status, agent.sequence!!), tag)
+                receipt.inputStatus == InputStatus.accepted && receipt.recordsAccepted == action.keys.size &&
+                    receipt.cleanupStatus != CleanupStatus.unconfirmed
+            }
+            if (accepted) "已送达，等待状态变化" else "接收不完整，请手工核实，未重发"
+        }
+    }
+    fun preview(kind: CollectionKind, id: String) {
+        val connection = socket
+        operation { tag ->
+            val preview = rest.closePreview(kind, id, tag)
+            if (connection === socket && board.online && board.etag == tag) {
+                board.dialog = ClosePreviewConfirm(kind, id, preview)
+                null
+            } else "预览已过期，请重新操作"
+        }
+    }
+    fun close(d: ClosePreviewConfirm) = operation { tag ->
+        if (board.snapshot?.revision != d.preview.revision) return@operation "预览已过期，请重新确认"
+        val closed = rest.close(d.kind, d.id, CloseRequest(d.preview.confirmId), tag)
+        if (closed.state == CloseState.closed) "已关闭" else "关闭待核实 · ${closed.state}"
+    }
+    fun create(d: NewResourceDialog, value: String, direction: Direction) = operation { tag ->
+        when {
+            d.agent -> {
+                val started = rest.start(StartAgentRequest(value, d.parent!!), tag)
+                return@operation "启动请求已送达 · ${started.confirmation}"
+            }
+            d.kind == CollectionKind.tabs -> rest.createTab(CreateTabRequest(d.parent!!, value), tag)
+            d.kind == CollectionKind.panels -> rest.createPanel(CreatePanelRequest(d.parent!!, direction), tag)
+            else -> rest.createWorkspace(CreateWorkspaceRequest(value), tag)
+        }
+        "创建成功"
+    }
+}

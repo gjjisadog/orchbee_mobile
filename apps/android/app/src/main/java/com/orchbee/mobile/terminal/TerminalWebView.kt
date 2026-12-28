@@ -39,16 +39,19 @@ private class LocalClient(context: android.content.Context, val loaded: (WebView
     }
 }
 
+fun secureTerminalAvailable() =
+    WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+        WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
+
 @SuppressLint("SetJavaScriptEnabled")
 @Suppress("DEPRECATION")
 @Composable
 fun TerminalWebView(
-    frame: Frame?, modifier: Modifier = Modifier, readOnly: Boolean = true, fontSp: Int = 14,
+    frame: Frame?, modifier: Modifier = Modifier, viewId: String = "left", readOnly: Boolean = true, fontSp: Int = 14,
     onMessage: (WebViewToNative) -> Unit = {}, onRendererGone: () -> Unit,
     fallback: @Composable () -> Unit = { Text("当前 WebView 不支持安全终端通道") }
 ) {
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
-        !WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)) {
+    if (!secureTerminalAvailable()) {
         fallback()
         return
     }
@@ -58,7 +61,7 @@ fun TerminalWebView(
     val zoom = (LocalDensity.current.fontScale * 100).roundToInt()
     var version by remember { mutableIntStateOf(0) }
     key(version) {
-        val session = remember { WebViewBridgeSession() }
+        val session = remember { WebViewBridgeSession(viewId) }
         var ready by remember { mutableStateOf(false) }
         var inFlight by remember { mutableStateOf<Rendered?>(null) }
         var last by remember { mutableStateOf<Frame?>(null) }
@@ -72,6 +75,8 @@ fun TerminalWebView(
         AndroidView(modifier = modifier, factory = { context ->
             WebView.setWebContentsDebuggingEnabled(false)
             WebView(context).apply {
+                isFocusable = false
+                isFocusableInTouchMode = false
                 settings.apply {
                     javaScriptEnabled = true
                     allowFileAccess = false

@@ -91,6 +91,7 @@
     for (let i=0; i<content.length; i++) data[i+8] = content.charCodeAt(i);
     term.write(data, () => {
       busy = false;
+      if (ticket === generation) window.scrollTo(window.scrollX, document.body.scrollHeight);
       if (ticket === generation) send("rendered", {streamId:p.streamId, sequence:s.sequence});
       else term.reset();
       const next = pending;
