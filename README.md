@@ -32,7 +32,9 @@ HOST="$(tailscale ip -4)"
 node packages/bridge/dist/bin/orchbee-bridge.js serve --host "$HOST" --port 9443 --session default
 ```
 
-在第二个终端构建并安装。把 SDK 路径换成本机路径，手机打开 USB 调试并确认该 Mac 的授权。
+手机端可直接从 [GitHub Releases](https://github.com/gjjisadog/orchbee_mobile/releases) 下载 Debug 签名体验版 `orchbee-mobile-v0.1.0-debug.apk`。核对同页 `SHA256SUMS.txt` 后，打开 APK，按提示允许当前应用安装未知来源的应用，安装完成后可关闭该权限。
+
+也可在第二个终端从源码构建并安装。把 SDK 路径换成本机路径，手机打开 USB 调试并确认该 Mac 的授权。
 
 ```sh
 export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
