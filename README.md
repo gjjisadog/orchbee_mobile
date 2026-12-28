@@ -1,99 +1,65 @@
 # Orchbee Mobile
 
-在折叠屏上查看 Mac mini 的 Orchbee 会话。外屏找出等待处理的 Agent，展开后对照两路终端，水平悬停时在下半屏输入。一个 Bridge 连接一个登录用户的一个 session，多台设备可同时只读观察。
-
-```mermaid
-flowchart LR
-  M[Mac mini · Orchbee CLI] <--> B[Node Bridge · 固定 session]
-  B <-->|Tailscale · HTTPS/WSS| A[Android · OkHttp 固定 SPKI]
-  A --> O[外屏 · 状态看板]
-  A --> I[内屏 · 导航树与双栏终端]
-  A --> F[悬停 · 上屏观察与下屏输入]
-```
-
-默认只读。手机端本地加载 xterm.js，凭据留在原生层。可选后台监看受 Android 权限、系统时限和网络约束。当前提供 Debug APK 构建，真机与发布前检查见[运维手册](docs/05-deployment-and-ops.md)。
-
-## 准备
-
-- Mac mini 登录用户能运行 Orchbee，已有要监看的会话。以下使用 `default`，请按 `orchbee session list` 的实际结果替换。
-- Mac 和手机已登录同一 Tailscale 私网，访问策略允许该手机访问 Mac TCP 9443。Mac 的 PATH 中有 `tailscale`、`orchbee`、`openssl`。
-- 验证环境为 Orchbee 0.1.0-beta.37、Node 24.6.0、pnpm 11.13.1、JDK 17、Android SDK 35、platform-tools。手机需 Android 8.0 以上及新版系统 WebView，推荐用支持折叠姿态报告的设备。
+在 Android 手机、折叠屏或平板上查看和操作 macOS / Linux 主机上的 Orchbee 会话。每台主机的 Bridge 连接一个会话，手机可保存多个主机档案。终端使用本地 xterm.js，凭据留在 Android 原生层。
 
 ## 快速上手
 
-命令均从仓库根目录运行。先构建，再在第一个终端保持 Bridge 运行。首次启动按监听 IP 生成证书，手机配对时应使用同一个 IP。
+### 首次准备
+
+主机安装 Node 24、pnpm 11.13.1、Orchbee CLI、Tailscale 和 OpenSSL。Android 8.0 及以上设备需有可用的系统 WebView。两端登录同一 Tailscale 私网，允许手机访问主机 TCP 9443。在仓库根目录构建一次，确认目标会话正在运行。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm -r build
-node scripts/check-contracts.mjs
 orchbee session list
-HOST="$(tailscale ip -4)"
-node packages/bridge/dist/bin/orchbee-bridge.js serve --host "$HOST" --port 9443 --session default
 ```
 
-手机端可直接从 [GitHub Releases](https://github.com/gjjisadog/orchbee_mobile/releases) 下载 Debug 签名体验版 `orchbee-mobile-v0.1.0-debug.apk`。核对同页 `SHA256SUMS.txt` 后，打开 APK，按提示允许当前应用安装未知来源的应用，安装完成后可关闭该权限。
+### 1 分钟连接
 
-也可在第二个终端从源码构建并安装。把 SDK 路径换成本机路径，手机打开 USB 调试并确认该 Mac 的授权。
+**1. 主机启动并出码。** 默认连接 `default`，其他会话在命令末尾加 `--session 会话名`。
 
 ```sh
-export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
-apps/android/gradlew -p apps/android :app:assembleDebug
-"$ANDROID_HOME/platform-tools/adb" install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+node packages/bridge/dist/bin/orchbee-bridge.js up --write
 ```
 
-打开 App 后在 Mac 生成一次性二维码。核对地址与公钥指纹，点击「离线扫码」，输入设备名称并点「验证并配对」。也可在受信任环境粘贴完整 JSON。码有效 120 秒，过期请重新生成，切勿转发或截屏存档。
+Bridge 自动查找 Orchbee 和 Tailscale。优先使用 `tailscale serve` 提供 HTTPS 域名，由系统 CA 验证，无需自己管理证书。未启用 HTTPS 时，自动使用 Tailscale IPv4（可用 `tailscale ip -4` 查看）和自签证书，手机锁定 SPKI 公钥指纹。
 
-```sh
-B=packages/bridge/dist/bin/orchbee-bridge.js
-node "$B" cert fingerprint
-node "$B" pair --scopes read
-node "$B" devices list
-```
+`--write` 允许配对设备申请控制、输入命令和审批。只查看时去掉它。保持终端开启，按 `p` 刷新紧凑二维码和链接，`d` 查看设备，`q` 退出。
 
-看到连接状态为 CONNECTED，打开「工作区」选一个终端确认首帧。没有 Agent 时也能从工作区进入终端。
+**2. 手机安装并配对。** 从 [GitHub Releases](https://github.com/gjjisadog/orchbee_mobile/releases) 下载 [orchbee-mobile-v0.2.0-debug.apk](https://github.com/gjjisadog/orchbee_mobile/releases/download/v0.2.0/orchbee-mobile-v0.2.0-debug.apk)。这是内置原版 Orchbee 桌面图标的 Debug 签名体验版。核对同页 `SHA256SUMS.txt`，打开 APK，按提示允许当前应用安装未知来源的应用，装好后可关闭该权限。
+
+打开 Orchbee，扫码或在手机上点击、粘贴主机显示的 `orchbee://pair?...` 深链。核对主机地址、验证方式和适用的指纹，填写设备名称，点「验证并配对」。一次性码有效 120 秒，勿转发或截图。进入看板确认 Agent 状态，打开工作区查看终端。
+
+**3. 切换主机。** 点顶栏主机名 →「添加新主机」，分别配对家里电脑、公司电脑或云服务器。以后点顶栏即可切换。v0.1 用户保留应用数据覆盖升级，原配对会迁移为主机档案。
 
 ## 日常操作
 
-|场景|操作|
+| 场景 | 操作 |
 |---|---|
-|外屏|先看 blocked 和 error 卡片，点开查看详情，再进入只读终端。审批前核实最新问题和目标。|
-|展开|在导航树点终端，再对另一个目标点「分屏打开」。空间不足时收起树或回到单栏。切换活动栏会释放原控制权。|
-|水平悬停|在终端页半折，上区看输出，下区使用草稿和快捷键。获得写权限并申请控制后才可直输。|
-|离开 App|默认断开。顶栏「设置 → 后台持续监看」允许通知后可保留事件连接，退到后台释放控制和画面订阅。常驻通知可停止监看。|
-|减少提醒|设置中可只提醒阻塞和错误，或启用本地时间 22:00–08:00 静默。点击提醒只打开只读目标，锁屏无审批入口。|
+| 手机或折叠屏外屏 | 先看阻塞和错误，进入单栏终端。审批前核对当前主机、目标和最新问题。 |
+| 展开内屏或平板 | 选一个终端，再对第二个目标点「分屏打开」。顶栏可切换单栏、左右或上下分屏，长行适合上下对照。 |
+| 水平悬停 | 支持姿态报告的设备上，上区看输出，下区编辑草稿。授权并取得控制后才能直输。 |
+| 后台提醒 | 在设置开启「后台持续监看」并允许通知。退到后台会释放控制，可在常驻通知停止监看。 |
 
-## OPPO Find N6（ColorOS 16）推荐设置
-
-展开后在导航树对第二个终端点「分屏打开」，再用顶栏切换左右、上下或单栏。长行输出建议用上下分屏。窄窗和展开窗口分别记忆字号，默认 12 sp 和 14 sp。
-
-需要后台提醒时，开启「设置 → 后台持续监看」并允许通知。进入「系统电池与应用设置」，按需允许后台运行与自启动。系统仍可能限制后台服务。
+支持深色、浅色和 Onyx 主题。后台运行受系统时限和省电策略影响，见[多厂商设置与排障](docs/05-deployment-and-ops.md#4-后台与故障排查)。
 
 ## 运维和开发
 
-设备丢失时立即在 Mac 列出设备并撤销对应 ID。手动运行的 Bridge 用 Ctrl+C 停止。切换常驻模式前先停止手动实例，避免端口冲突。
+连接失败先运行 `orchbee-bridge doctor`。从源码构建时使用以下等价命令。
 
 ```sh
-node packages/bridge/dist/bin/orchbee-bridge.js devices list
-node packages/bridge/dist/bin/orchbee-bridge.js devices revoke <deviceId>
+node packages/bridge/dist/bin/orchbee-bridge.js doctor
 ```
 
-下面各行按需单独执行。正式安装会写入当前用户 LaunchAgents 并启动服务，卸载默认保留配对和证书。
+常驻部署前先退出手动实例。macOS 使用 `node scripts/install-launchd.mjs --auto-tailscale`，Linux 使用 `node scripts/install-systemd.mjs`。两者默认只读，安装预览、配对、升级与卸载见[主机部署与跨平台运维](docs/05-deployment-and-ops.md)。
 
-```sh
-node scripts/install-launchd.mjs --auto-tailscale --session default --dry-run
-node scripts/install-launchd.mjs --auto-tailscale --session default
-node scripts/uninstall-launchd.mjs --dry-run
-node scripts/uninstall-launchd.mjs
-```
-
-先构建 Node 包，Android JVM 互通测试会从 PATH 调用 Node 启动临时 Bridge。真实 E2E 需要 macOS 的 Orchbee CLI 和 expect，会临时创建并销毁专用会话。
+从源码构建 Android 需 JDK 17、Android SDK 35 和 platform-tools。将 `ANDROID_HOME` 指向 SDK，手机打开 USB 调试并授权。先完成上面的 Node 构建，JVM 互通测试会从 PATH 调用 Node。
 
 ```sh
 pnpm -r typecheck && pnpm -r build && pnpm -r test && pnpm -r lint
-ORCHBEE_E2E=1 pnpm --filter @orchbee-mobile/bridge test
 node scripts/check-contracts.mjs
 apps/android/gradlew -p apps/android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+"$ANDROID_HOME/platform-tools/adb" install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-[架构](docs/01-architecture.md) · [协议](docs/02-protocol-spec.md) · [折叠屏交互](docs/03-foldable-ux-spec.md) · [部署、证书轮换与故障排查](docs/05-deployment-and-ops.md)
+可选真实 E2E 需 macOS、Orchbee CLI 和 expect。运行 `ORCHBEE_E2E=1 pnpm --filter @orchbee-mobile/bridge test` 会临时创建并销毁专用会话。
