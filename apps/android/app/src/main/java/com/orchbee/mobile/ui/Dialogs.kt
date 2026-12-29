@@ -22,7 +22,7 @@ fun Confirm(title: String, message: String, cancel: () -> Unit, danger: Boolean 
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
             if (action != null) {
-                if (danger) DangerButton(title, action)
+                if (danger) DangerButton(title, action = action)
                 else Button(action, shape = inset) { Text(title) }
             }
         },
@@ -35,8 +35,8 @@ fun Confirm(title: String, message: String, cancel: () -> Unit, danger: Boolean 
 }
 
 @Composable
-private fun DangerButton(title: String, action: () -> Unit) {
-    OutlinedButton(action, shape = inset, border = BorderStroke(1.dp, colors.error)) {
+private fun DangerButton(title: String, enabled: Boolean = true, action: () -> Unit) {
+    OutlinedButton(action, enabled = enabled, shape = inset, border = BorderStroke(1.dp, colors.error)) {
         Text(title, color = colors.error)
     }
 }
@@ -159,6 +159,39 @@ fun WorkbenchDialog(vm: WorkbenchViewModel, dialog: Dialog) {
                 Button({ cancel(); vm.create(dialog, value, direction) }, shape = inset,
                     enabled = b.canManage && !vm.working && (panel || value.isNotBlank())) { Text("确认") }
             }, dismissButton = { OutlinedButton(cancel, shape = inset) { Text("取消", color = colors.textPrimary) } })
+        }
+    }
+}
+
+@Composable
+internal fun InlineApproval(vm: WorkbenchViewModel, state: InlineApprovalState) {
+    val b = vm.board
+    var confirm by remember(state) { mutableStateOf<Approval?>(null) }
+    val valid = b.canWrite && !vm.working && b.active.leaseId == null &&
+        b.active.controlState != ControlState.REQUESTING && b.activeAgent == state.agent
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp)
+        .background(colors.blocked.copy(alpha = .09f), inset).stripe(colors.blocked).padding(horizontal = 10.dp, vertical = 5.dp)) {
+        val summary = remember(state) {
+            val text = state.context?.text.orEmpty().trimEnd()
+            if (state.actions.isEmpty()) text.substringAfterLast('\n')
+            else text.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("$ ") }
+        }
+        Line(state.error ?: if (state.loading) "正在读取确认请求…" else "等待确认 · ${summary.orEmpty()}", bold = true)
+        if (state.actions.isEmpty() && !state.loading)
+            Text("未知确认提示，请申请控制后在终端处理", style = MaterialTheme.typography.bodySmall)
+        else if (state.actions.isNotEmpty() && !valid && b.active.leaseId != null) Hint("请先释放控制权或在终端处理")
+        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (action in state.actions) {
+                if (action.keys == listOf(Key.esc)) DangerButton(action.label, valid) { confirm = action }
+                else Button({ confirm = action }, enabled = valid, shape = inset) { Text(action.label) }
+            }
+        }
+    }
+    confirm?.let { action ->
+        Confirm(action.label, "${state.agent.terminalId}\n${state.context?.text}", { confirm = null },
+            danger = action.keys == listOf(Key.esc)) {
+            confirm = null
+            if (valid && vm.inlineApproval === state) vm.submitInline(state, action)
         }
     }
 }

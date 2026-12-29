@@ -1,6 +1,13 @@
 package com.orchbee.mobile.input
 
 import android.view.KeyEvent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import com.orchbee.mobile.protocol.Status
+import com.orchbee.mobile.terminal.secureTerminalAvailable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -45,7 +52,7 @@ fun WorkbenchController.hardware(event: KeyEvent): Boolean {
 
 @Suppress("DEPRECATION")
 @Composable
-fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
+private fun ProgrammingKeyBar(vm: WorkbenchViewModel) {
     val b = vm.board
     val p = b.active
     val clipboard = LocalClipboardManager.current
@@ -97,12 +104,12 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
             if (text.toByteArray().size !in 1..16384) b.notice = "剪贴板为空或超过 16 KiB，未发送"
             else b.dialog = PasteConfirm(p.terminalId!!, p.leaseId!!, text)
         }
-        if (!compact) button("宏") { macros = true }
+        button("宏") { macros = true }
         Spacer(Modifier.width(4.dp))
         button("回车") { b.key(Fixed(Key.enter)) }
         button(if (b.direct) "改用草稿" else "直输") { b.modifiers(); b.direct = !b.direct }
     }
-    if (macros && !compact && b.writable) {
+    if (macros && b.writable) {
         var value by remember { mutableStateOf("") }
         AlertDialog({ macros = false }, shape = overlay, containerColor = colors.surfaceOverlay, title = { Text("本机宏 · ${p.terminalId?.takeLast(8)}") },
             text = {
@@ -124,62 +131,117 @@ fun ProgrammingKeyBar(vm: WorkbenchViewModel, compact: Boolean) {
 }
 
 @Composable
-fun Editor(vm: WorkbenchViewModel, compact: Boolean = false, single: Boolean = false) {
+fun Editor(vm: WorkbenchViewModel, chatDrafts: MutableMap<String, String>, single: Boolean) {
     val b = vm.board
     val p = b.active
     val target = p.terminalId ?: return
-    key(target, p.leaseId) {
-        HorizontalDivider()
-        Column(Modifier.background(colors.surfaceSubtle).padding(start = 6.dp, end = 6.dp, bottom = 6.dp)) {
-            ProgrammingKeyBar(vm, compact)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = colors.brandAccent,
-                    focusedContainerColor = colors.surfaceRaised, unfocusedContainerColor = colors.surfaceRaised)
-                val field = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) b.modifiers() }
-                if (b.direct && b.writable) {
-                    val empty = remember { TextFieldValue(" ", TextRange(1)) }
-                    var input by remember { mutableStateOf(empty) }
-                    OutlinedTextField(input, { next ->
-                        if (b.active.leaseId != p.leaseId || !b.direct) return@OutlinedTextField
-                        if (next.composition != null) input = next
-                        else {
-                            val text = next.text.removePrefix(" ")
-                            when {
-                                next.text.isEmpty() -> b.key(Characters("\u007f"))
-                                text == "\n" -> b.key(Fixed(Key.enter))
-                                text.toByteArray().size > 16384 -> b.notice = "超过 16 KiB，未发送"
-                                text.any(Char::isISOControl) || text.length > 256 ->
-                                    b.dialog = PasteConfirm(target, p.leaseId!!, text)
-                                text.isNotEmpty() -> b.key(Characters(text))
-                            }
-                            input = empty
+    val chat = b.composerMode == ComposerMode.AGENT_CHAT
+    val direct = !chat && b.direct && b.writable
+    val agent = b.activeAgent
+    val supported = remember { secureTerminalAvailable() }
+    key(target, p.leaseId, chat, b.snapshot?.sessionId) {
+        var focused by remember { mutableStateOf(false) }
+        var draft by remember {
+            val saved = (if (chat) chatDrafts[target] else b.draftsByTerminalId[target]).orEmpty()
+            mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
+        }
+        val shape = RoundedCornerShape(12.dp)
+        AnimatedVisibility(visible = b.keyBarExpanded) { ProgrammingKeyBar(vm) }
+        Column(Modifier.fillMaxWidth().padding(6.dp).background(colors.surfaceRaised, shape)
+            .border(1.dp, if (focused) colors.brandAccent else colors.borderDefault, shape).padding(horizontal = 6.dp)) {
+            val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent)
+            val field = Modifier.fillMaxWidth().onFocusChanged {
+                focused = it.isFocused
+                if (!focused) b.modifiers()
+            }
+            if (direct) {
+                val empty = remember { TextFieldValue(" ", TextRange(1)) }
+                var input by remember { mutableStateOf(empty) }
+                OutlinedTextField(input, { next ->
+                    if (b.active.leaseId != p.leaseId || !b.direct) return@OutlinedTextField
+                    if (next.composition != null) input = next
+                    else {
+                        val text = next.text.removePrefix(" ")
+                        when {
+                            next.text.isEmpty() -> b.key(Characters("\u007f"))
+                            text == "\n" -> b.key(Fixed(Key.enter))
+                            text.toByteArray().size > 16384 -> b.notice = "超过 16 KiB，未发送"
+                            text.any(Char::isISOControl) || text.length > 256 ->
+                                b.dialog = PasteConfirm(target, p.leaseId!!, text)
+                            text.isNotEmpty() -> b.key(Characters(text))
                         }
-                    }, field.onPreviewKeyEvent { b.active.leaseId == p.leaseId && input.composition == null && b.hardware(it.nativeKeyEvent) },
-                        colors = fieldColors, maxLines = 1, label = { Text("直输 · ${target.takeLast(6)}") })
-                } else {
-                    var draft by remember {
-                        val saved = b.draftsByTerminalId[target].orEmpty()
-                        mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
+                        input = empty
                     }
-                    OutlinedTextField(draft, {
-                        draft = it
-                        if (it.composition == null) b.draft(target, it.text)
-                    }, field, colors = fieldColors, singleLine = single,
-                        maxLines = if (single) 1 else 3, placeholder = { Text("草稿 · ${target.takeLast(6)}") })
+                }, field.onPreviewKeyEvent { b.active.leaseId == p.leaseId && input.composition == null && b.hardware(it.nativeKeyEvent) },
+                    colors = fieldColors, maxLines = 1, label = { Text("直输 · ${target.takeLast(6)}") })
+            } else {
+                OutlinedTextField(draft, {
+                    draft = it
+                    if (it.composition == null) {
+                        if (chat) chatDrafts[target] = it.text else b.draft(target, it.text)
+                    }
+                }, field, colors = fieldColors, singleLine = single, maxLines = if (single) 1 else 3,
+                    placeholder = {
+                        Text(when {
+                            !chat -> "终端草稿 · ${target.takeLast(6)}"
+                            agent?.status == Status.blocked -> "请先处理确认请求"
+                            else -> "发送给 ${agent?.name ?: agent?.provider}"
+                        }, maxLines = 1)
+                    })
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    val canAcquire = supported && b.canWrite && !p.stale && !p.viewingHistory &&
+                        p.controlState == ControlState.READ_ONLY && !vm.working
+                    Box {
+                        var modes by remember { mutableStateOf(false) }
+                        TextButton({ modes = true }, enabled = agent != null, shape = cap,
+                            contentPadding = PaddingValues(5.dp),
+                            colors = ButtonDefaults.textButtonColors(containerColor = colors.surfaceSelected,
+                                contentColor = colors.textPrimary)) {
+                            Text(if (chat) "Agent 对话 ▾" else if (agent != null) "终端控制 ▾" else "终端控制")
+                        }
+                        DropdownMenu(modes && agent != null, { modes = false }) {
+                            DropdownMenuItem({ Text(if (p.leaseId == null) "Agent 对话" else "释放并切换至对话") }, {
+                                modes = false
+                                b.setComposerMode(ComposerMode.AGENT_CHAT)
+                            }, enabled = !chat)
+                            DropdownMenuItem({ Text("终端控制 · 申请控制") }, {
+                                modes = false
+                                b.setComposerMode(ComposerMode.TERMINAL_CONTROL)
+                            }, enabled = chat && canAcquire)
+                        }
+                    }
+                    IconToggleButton(b.keyBarExpanded, { b.keyBarExpanded = it }, Modifier.size(40.dp)) {
+                        Icon(Icons.Outlined.Keyboard, "键帽", tint = if (b.keyBarExpanded) colors.blocked else colors.textSecondary)
+                    }
+                    if (!chat) TextButton({ b.modifiers(); b.direct = !b.direct }, enabled = b.writable,
+                        contentPadding = PaddingValues(4.dp)) { Text(if (direct) "改用草稿" else "直输") }
+                    if (p.leaseId != null || p.controlState == ControlState.REQUESTING)
+                        TextButton({ b.release() }, contentPadding = PaddingValues(4.dp)) { Text("释放") }
+                }
+                if (!chat && !b.writable && p.controlState == ControlState.READ_ONLY) {
+                    Button({ b.acquire() }, enabled = supported && b.canWrite && !p.stale && !p.viewingHistory && !vm.working,
+                        shape = inset, contentPadding = PaddingValues(8.dp)) { Text("申请控制") }
+                } else if (!direct) {
+                    val canSend = draft.composition == null && draft.text.toByteArray().size in 1..16384 &&
+                        if (chat) b.canWrite && !vm.working && draft.text.isNotBlank() && agent?.status != Status.blocked
+                        else b.writable
                     Button({
-                        if (b.active.terminalId == target && b.active.leaseId == p.leaseId && b.writable) {
-                            if (draft.composition == null && b.input(draft.text)) {
+                        if (b.active.terminalId == target && b.active.leaseId == p.leaseId && draft.composition == null) {
+                            if (chat && b.activeAgent == agent) vm.sendChat(draft.text)
+                            else if (!chat && b.writable && b.input(draft.text)) {
                                 draft = TextFieldValue()
                                 b.draft(target, "")
                             }
                         }
-                    }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = b.writable && draft.composition == null && draft.text.toByteArray().size in 1..16384) {
+                    }, enabled = canSend, shape = inset, contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("发送")
                     }
                 }
-                OutlinedButton({ b.release() }, shape = inset, contentPadding = PaddingValues(8.dp), enabled = p.leaseId != null || p.controlState == ControlState.REQUESTING) { Text("释放") }
             }
         }
     }

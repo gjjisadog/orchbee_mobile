@@ -30,61 +30,23 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
-fun TerminalScreen(vm: WorkbenchViewModel, layout: Layout, mode: SplitMode, sidebar: Int,
-                   header: @Composable () -> Unit) {
+fun TerminalScreen(vm: WorkbenchViewModel, layout: Layout, mode: SplitMode) {
     val b = vm.board
     val book = layout.posture == Posture.BOOK_VERTICAL
-    val flex = layout.posture == Posture.FLEX_HORIZONTAL
-    val fallback = layout.posture == Posture.OUTER_SINGLE && layout.before + layout.after > 0
-    val singleBook = book && mode == SplitMode.SINGLE
-    val region = when {
-        singleBook -> Modifier.padding(start = (layout.before + layout.gap).dp)
-        fallback -> Modifier.offset(y = if (layout.after > layout.before) (layout.before + layout.gap).dp else 0.dp)
-            .height(maxOf(layout.before, layout.after).dp)
-        else -> Modifier.padding(start = sidebar.dp)
-    }
-    val controls = when {
-        !book || singleBook -> Modifier
-        b.activePane == PaneSlot.LEFT -> Modifier.padding(end = (layout.after + layout.gap + 4).dp)
-        else -> Modifier.padding(start = (layout.before + layout.gap + 4).dp)
-    }
-    Column(region.fillMaxSize()) {
-        if (!flex && !fallback) Column(controls) { header() }
-        val area = if (flex) Modifier.height((layout.before - 8).dp) else Modifier.weight(1f)
-        BoxWithConstraints(area.fillMaxWidth()) {
-            // Keep each AndroidView at the same composition site even when its pane is hidden.
-            for (slot in PaneSlot.entries) {
-                val left = slot == PaneSlot.LEFT
-                val pane = when (mode) {
-                    SplitMode.SINGLE -> if (slot == b.activePane) Modifier.fillMaxSize()
-                        else Modifier.layout { _, _ -> layout(0, 0) {} }
-                    SplitMode.VERTICAL -> Modifier.align(if (left) Alignment.TopStart else Alignment.BottomStart)
-                        .height((maxHeight / 2 - 3.dp).coerceAtLeast(0.dp))
-                    SplitMode.HORIZONTAL -> Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
-                        .width(if (!book) maxWidth / 2 - 3.dp else (if (left) layout.before else layout.after).dp - 4.dp)
-                        .fillMaxHeight()
-                }
-                TerminalPane(vm, slot, pane)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Keep each AndroidView at the same composition site even when its pane is hidden.
+        for (slot in PaneSlot.entries) {
+            val left = slot == PaneSlot.LEFT
+            val pane = when (mode) {
+                SplitMode.SINGLE -> if (slot == b.activePane) Modifier.fillMaxSize()
+                    else Modifier.layout { _, _ -> layout(0, 0) {} }
+                SplitMode.VERTICAL -> Modifier.align(if (left) Alignment.TopStart else Alignment.BottomStart)
+                    .height((maxHeight / 2 - 3.dp).coerceAtLeast(0.dp))
+                SplitMode.HORIZONTAL -> Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
+                    .width(if (!book) maxWidth / 2 - 3.dp else (if (left) layout.before else layout.after).dp - 4.dp)
+                    .fillMaxHeight()
             }
-        }
-        if (flex) Spacer(Modifier.height((layout.gap + 8).dp))
-        Column(if (flex || fallback) Modifier.verticalScroll(rememberScrollState()) else controls) {
-            if (flex && layout.after >= 160) {
-                val agents = b.snapshot?.agents.orEmpty()
-                val current = agents.find { it.terminalId == b.active.terminalId }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Line("活动目标 · ${current?.name ?: b.active.terminalId?.takeLast(8)} · ${b.connectionState}")
-                    for (agent in agents) if (agent.status == Status.blocked && agent.terminalId != b.active.terminalId) {
-                        TextButton({
-                            if (b.pane(b.activePane.other).terminalId == agent.terminalId) b.select(b.activePane.other)
-                            else b.open(agent.terminalId)
-                        }) { Badge("待确认 · ${agent.name ?: agent.terminalId.takeLast(8)}", colors.blocked) }
-                    }
-                }
-            }
-            Editor(vm, (flex || fallback) && layout.after < 220, (flex || fallback) && layout.after < 192)
-            if (flex || fallback) b.notice?.let { Notice(it) { b.notice = null } }
+            TerminalPane(vm, slot, pane)
         }
     }
 }
