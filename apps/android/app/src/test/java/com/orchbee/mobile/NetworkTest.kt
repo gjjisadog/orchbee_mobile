@@ -25,6 +25,63 @@ class NetworkTest {
     }
     @After fun stop() = server.shutdown()
 
+    @Test fun explorerRoutes() = runBlocking {
+        val client = BridgeRestClient(origin, pin, device)
+        val workspace = "00000000000000000000000000000003"
+        val dir = "中文 目录+&"
+        val path = "$dir/a #?.ts"
+        val query = "-e 中文 +&%#"
+        fun enqueue(name: String, replace: Pair<String, String>) {
+            val data = explorerFixture.getValue(name).toString().replace(replace.first, replace.second)
+            server.enqueue(MockResponse().setBody("""{"requestId":"1","data":$data}"""))
+        }
+        fun request(route: String): HttpUrl {
+            val req = server.takeRequest()
+            assertEquals("GET", req.method)
+            assertEquals("Bearer " + device.token, req.getHeader("Authorization"))
+            assertNull(req.getHeader("If-Match"))
+            val url = req.requestUrl!!
+            assertEquals("/v1/workspaces/$workspace/$route", url.encodedPath)
+            return url
+        }
+        enqueue("files", "src" to dir)
+        assertEquals(dir, client.listFiles(workspace, dir).path)
+        assertEquals(dir, request("files").queryParameter("path"))
+        enqueue("file", "src/main.ts" to path)
+        assertEquals(16L, client.readFile(workspace, path).size)
+        val file = request("file")
+        assertEquals(path, file.queryParameter("path"))
+        assertEquals("262144", file.queryParameter("maxBytes"))
+        enqueue("search", "port" to query)
+        assertEquals(1, client.searchWorkspace(workspace, query, caseSensitive = true, regex = true).totalMatches)
+        val search = request("search")
+        assertEquals(query, search.queryParameter("q"))
+        assertEquals("content", search.queryParameter("mode"))
+        assertEquals("true", search.queryParameter("caseSensitive"))
+        assertEquals("true", search.queryParameter("regex"))
+        assertEquals("100", search.queryParameter("limit"))
+        enqueue("gitStatus", "src/main.ts" to path)
+        assertEquals("main", client.gitStatus(workspace).branch)
+        assertNull(request("git/status").query)
+        enqueue("gitDiff", "src/main.ts" to path)
+        assertTrue(client.gitDiff(workspace, path).diff.contains("+const port"))
+        val diff = request("git/diff")
+        assertEquals(path, diff.queryParameter("path"))
+        assertEquals("false", diff.queryParameter("staged"))
+    }
+
+    @Test fun explorerFailureAndWorkspaceMismatch() {
+        val client = BridgeRestClient(origin, pin, device)
+        server.enqueue(MockResponse().setResponseCode(403))
+        val failure = assertThrows(HttpFailure::class.java) { runBlocking { client.listFiles("w") } }
+        assertEquals(403, failure.status)
+        assertEquals("/v1/workspaces/w/files?path=", server.takeRequest().path)
+        server.enqueue(MockResponse().setBody("""{"requestId":"1","data":${explorerFixture["gitStatus"]}}"""))
+        assertThrows(IllegalStateException::class.java) { runBlocking { client.gitStatus("wrong") } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { client.readFile("w", "../x") } }
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun selfSigned() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"requestId":"1","data":{"v":1,"ready":true}}"""))
         assertTrue(BridgeRestClient(origin, pin).health().ready)

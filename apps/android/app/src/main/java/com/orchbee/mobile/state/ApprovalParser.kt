@@ -15,6 +15,12 @@ object ApprovalParser {
         return listOf(Approval("允许本次", listOf(Key.enter)), Approval("拒绝", listOf(Key.esc)))
     }
 
+    fun request(original: AgentV1, context: ReadAgent, current: AgentV1, latest: ReadAgent, action: Approval): SendKeysRequest? {
+        val sequence = original.sequence ?: return null
+        if (!validate(original, context, current, latest, action)) return null
+        return SendKeysRequest(action.keys, original.status, sequence)
+    }
+
     fun validate(original: AgentV1, context: ReadAgent, current: AgentV1, latest: ReadAgent, action: Approval) =
         original == current && context == latest && action in actions(current, latest)
 }

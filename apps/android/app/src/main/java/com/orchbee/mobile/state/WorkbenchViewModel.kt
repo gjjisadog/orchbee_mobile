@@ -69,6 +69,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun background() {
         visible = false
+        approvals.sync(null)
         board.suspendTerminals()
         dismiss()
         if (!watching || !notifier.allowed()) stop()
@@ -129,20 +130,40 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var result by mutableStateOf<String?>(null)
         private set
-    private var submitted = emptySet<AgentV1>()
+    private var submitted by mutableStateOf(emptySet<AgentV1>())
+    lateinit var explorer: ExplorerController
+        private set
+    private lateinit var approvals: InlineApprovalController
+    val inlineApproval get() = approvals.state?.takeUnless { it.agent in submitted }
 
     var bound by mutableStateOf<Credentials?>(null)
         private set
     fun bind(credentials: Credentials) {
         if (bound === credentials) return
         stop()
-        if (bound != null) review = null
+        if (bound != null) {
+            board.stageChanged = {}
+            review = null
+        }
         rest = BridgeRestClient(credentials)
         board = WorkbenchController(credentials.device.scopes, ::dispatch,
             prefs.getInt("outerSp", 12), prefs.getInt("innerSp", 14)) { inner, value ->
             prefs.edit().putInt(if (inner) "innerSp" else "outerSp", value).apply()
         }
         board.macros = prefs.getStringSet("commands", null)?.sorted() ?: board.macros
+        board.leftSidebarWidthDp = prefs.getInt("leftWidth", 236)
+        board.rightSidebarWidthDp = prefs.getInt("rightWidth", 288)
+        board.keyBarExpanded = prefs.getBoolean("keyBar", false)
+        board.saveLayout = { left, right, keys ->
+            prefs.edit().putInt("leftWidth", left).putInt("rightWidth", right).putBoolean("keyBar", keys).apply()
+        }
+        fun unauthorized() { socket?.let { fail(it, HttpFailure(401, null)) } }
+        explorer = ExplorerController(board, rest, viewModelScope, ::unauthorized)
+        approvals = InlineApprovalController(viewModelScope, ::unauthorized) { rest.read(it, ReadAgentRequest(40)) }
+        board.stageChanged = {
+            explorer.sync()
+            approvals.sync(board.activeAgent.takeIf { board.online && visible })
+        }
         submitted = emptySet()
         bound = credentials
     }
@@ -353,25 +374,44 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun submit(agent: AgentV1, action: Approval? = null, text: String = "") {
-        val read = context
+        sendAgent(agent, context, action, text) { detail === agent && result == null }
+    }
+    fun submitInline(state: InlineApprovalState, action: Approval) {
+        if (action !in state.actions) return
+        sendAgent(state.agent, state.context, action, "") {
+            inlineApproval === state && board.activeAgent == state.agent
+        }
+    }
+    fun sendChat(text: String) {
+        val agent = board.activeAgent ?: return
+        if (text.isBlank() || text.toByteArray().size > 16384 || agent.status == Status.blocked) return
+        sendAgent(agent, null, null, text) {
+            board.activeAgent == agent && board.composerMode == ComposerMode.AGENT_CHAT
+        }
+    }
+    private fun sendAgent(agent: AgentV1, read: ReadAgent?, action: Approval?, text: String, valid: () -> Boolean) {
         val connection = socket
-        if (detail !== agent || agent in submitted || result != null || board.active.leaseId != null) return
+        fun allowed() = valid() && agent !in submitted && board.active.leaseId == null &&
+            board.active.controlState != ControlState.REQUESTING
+        if (!allowed()) return
         operation(agent) { tag ->
             val id = agent.terminalId
             val latest = if (action != null) rest.read(id, ReadAgentRequest(40)) else null
             if (socket !== connection) return@operation null
             val current = rest.agent(id)
-            if (socket !== connection || !board.online || detail !== agent || board.etag != tag || agent != current ||
-                agent !in board.snapshot!!.agents || board.active.leaseId != null ||
+            val keys = if (action != null && read != null && latest != null)
+                ApprovalParser.request(agent, read, current, latest, action) else null
+            if (socket !== connection || !board.online || !allowed() || board.etag != tag || agent != current ||
+                agent !in board.snapshot!!.agents ||
                 (if (action == null) agent.status == Status.blocked || text.isBlank()
-                else read == null || latest == null || !ApprovalParser.validate(agent, read, current, latest, action)))
+                else keys == null))
                 return@operation "目标或问题已变化，已拦截并请求刷新"
             submitted = submitted.filterNot { it.terminalId == id }.toSet() + agent
-            val accepted = if (action == null) {
+            val accepted = if (keys == null) {
                 rest.send(id, SendAgentRequest(text), tag).inputStatus == InputStatus.accepted
             } else {
-                val receipt = rest.sendKeys(id, SendKeysRequest(action.keys, agent.status, agent.sequence!!), tag)
-                receipt.inputStatus == InputStatus.accepted && receipt.recordsAccepted == action.keys.size &&
+                val receipt = rest.sendKeys(id, keys, tag)
+                receipt.inputStatus == InputStatus.accepted && receipt.recordsAccepted == keys.keys.size &&
                     receipt.cleanupStatus != CleanupStatus.unconfirmed
             }
             if (accepted) "已送达，等待状态变化" else "接收不完整，请手工核实，未重发"

@@ -9,7 +9,37 @@ import org.junit.Test
 
 fun fixture(name: String) = ContractTest::class.java.getResource("/$name.v1.json")!!.readText()
 
+val explorerFixture = Json.parseToJsonElement(fixture("workspace-explorer")).jsonObject
+
 class ContractTest {
+    private inline fun <reified T> explorerSample(name: String): T {
+        val sample = explorerFixture.getValue(name)
+        val data = Json.decodeFromJsonElement<T>(sample)
+        assertEquals(sample, Json.encodeToJsonElement(data))
+        return data
+    }
+
+    @Test fun workspaceExplorer() {
+        val files = explorerSample<FileListResponseV1>("files")
+        val file = explorerSample<FileContentResponseV1>("file")
+        assertEquals(files.entries.single().path, file.path)
+        assertEquals(16L, file.size)
+        assertEquals("const port = 2;\n", file.text)
+        val match = explorerSample<SearchResponseV1>("search").groups.single().matches.single()
+        assertEquals("port", match.preview.substring(match.column - 1, match.endColumn - 1))
+        assertEquals(1L, explorerSample<GitStatusResponseV1>("gitStatus").unstaged.single().additions)
+        assertTrue(explorerSample<GitDiffResponseV1>("gitDiff").diff.endsWith("+const port = 2;\n"))
+    }
+
+    @Test fun explorerBoundsAndNulls() {
+        assertEquals(4294967296L, FileEntryV1("x", "x", "file", 4294967296L).size)
+        assertNull(FileEntryV1("src", "src", "dir", null).gitStatus)
+        for (path in listOf("../x", "/x", "a/./b", "x\u0000", "a//b", "a\\b", ""))
+            assertThrows(IllegalArgumentException::class.java) { FileEntryV1("x", path, "file", 1) }
+        assertThrows(IllegalArgumentException::class.java) { SearchMatchV1(1, 3, 1, "bad") }
+        assertThrows(IllegalArgumentException::class.java) { GitFileChangeV1("x", "E", false) }
+    }
+
     private inline fun <reified T> roundTrip(name: String): T {
         val raw = fixture(name)
         val value = Json.decodeFromString<T>(raw)

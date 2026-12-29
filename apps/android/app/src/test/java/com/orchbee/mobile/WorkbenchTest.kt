@@ -8,6 +8,14 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import java.math.BigInteger
+import kotlinx.coroutines.*
+import com.orchbee.mobile.net.BridgeRestClient
+import okhttp3.CertificatePinner
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import java.util.concurrent.TimeUnit
 
 class FoldableLayoutTest {
     private val calc = FoldableLayoutCalculator
@@ -66,6 +74,25 @@ class FoldableLayoutTest {
         assertEquals(16, reopened.fontSp)
     }
 
+    @Test fun sidebarBreakpoints() {
+        assertFalse(calc.calculate(599, 800).sidebarsExclusive)
+        for (w in listOf(600, 749, 826, 959)) {
+            val layout = calc.calculate(w, 800, leftSidebarWidthDp = 400, rightSidebarWidthDp = 400)
+            assertTrue(layout.sidebarsExclusive)
+            assertFalse(layout.threePaneAllowed)
+            assertEquals(300, layout.leftSidebarWidthDp)
+            assertEquals(minOf(340, (w * .45).toInt()), layout.rightSidebarWidthDp)
+        }
+        val wide = calc.calculate(960, 700, leftSidebarWidthDp = 100, rightSidebarWidthDp = 400)
+        assertTrue(wide.threePaneAllowed)
+        assertFalse(wide.sidebarsExclusive)
+        assertEquals(196, wide.leftSidebarWidthDp)
+        assertEquals(380, wide.rightSidebarWidthDp)
+        val book = calc.calculate(1000, 800, hinge = Hinge(820, 830, false))
+        assertFalse(book.threePaneAllowed)
+        assertEquals(170, book.rightSidebarWidthDp)
+    }
+
     @Test fun boundary() {
         assertEquals(Posture.OUTER_SINGLE, calc.calculate(599, 800, 0).posture)
         assertEquals(Posture.INNER_EXPANDED, calc.calculate(600, 800, 0).posture)
@@ -112,6 +139,41 @@ class ApprovalTest {
             read.text.replace("›", ""), read.text.replace("Yes", "Always"), read.text.replace("git", "\u001b[2Jgit")))
             assertTrue(actions(context = ReadAgent(text, false)).isEmpty())
     }
+    @Test fun inlineDebouncesAndIgnoresOldContexts() = runBlocking {
+        val calls = mutableListOf<String>()
+        val loader = InlineApprovalController(this, { fail("Unexpected 401") }) { id ->
+            calls.add(id)
+            read
+        }
+        loader.sync(a.copy(terminalId = "previous"))
+        loader.sync(a)
+        loader.sync(a)
+        assertTrue(loader.state!!.loading)
+        withTimeout(2000) { while (loader.state!!.loading) delay(10) }
+        val first = loader.state!!
+        assertEquals(actions(), first.actions)
+        loader.sync(a.copy())
+        assertSame(first, loader.state)
+        assertEquals(listOf("a"), calls)
+        loader.sync(a.copy(sequence = Uint64Dec("8")))
+        assertTrue(loader.state!!.actions.isEmpty())
+        loader.sync(null)
+        assertNull(loader.state)
+        assertEquals(listOf("a"), calls)
+    }
+
+    @Test fun inlineRequestBindsSequenceAndExactPrompt() {
+        val allow = actions().first()
+        val request = ApprovalParser.request(a, read, a, read, allow)!!
+        assertEquals(a.sequence, request.expectedSequence)
+        assertEquals(Status.blocked, request.expectedStatus)
+        assertEquals(listOf(Key.enter), request.keys)
+        assertNull(ApprovalParser.request(a, read, a.copy(sequence = Uint64Dec("8")), read, allow))
+        assertNull(ApprovalParser.request(a, read, a, read.copy(truncated = true), allow))
+        assertNull(ApprovalParser.request(a, read, a, read.copy(text = "Press enter"), allow))
+        assertNull(ApprovalParser.request(a, read, a, read, allow.copy(keys = listOf(Key.enter, Key.enter))))
+    }
+
     @Test fun recheck() {
         val allow = actions().first()
         for (other in listOf(a.copy(sequence = Uint64Dec("8")), a.copy(status = Status.error), a.copy(terminalId = "b")))
@@ -193,6 +255,181 @@ class WorkbenchTest {
         stream(b.active.sid!!, Mode.observe)
         assertEquals(ControlState.READ_ONLY, b.active.controlState)
     }
+    @Test fun sidebarCoordinationAndPreferences() {
+        val calc = FoldableLayoutCalculator
+        val narrow = calc.calculate(749, 826)
+        val wide = calc.calculate(960, 826)
+        assertTrue(b.leftSidebarFlatMode && b.leftSidebarOpen && !b.rightSidebarOpen)
+        b.openRightSidebar(InspectorTab.SEARCH, narrow.sidebarsExclusive)
+        assertTrue(b.rightSidebarOpen && !b.leftSidebarOpen)
+        assertEquals(InspectorTab.SEARCH, b.rightInspectorTab)
+        b.toggleLeftSidebar(true)
+        assertTrue(b.leftSidebarOpen && !b.rightSidebarOpen)
+        b.toggleRightSidebar(wide.sidebarsExclusive)
+        assertEquals(SidebarVisibility(true, true), b.visibleSidebars(wide))
+        assertEquals(SidebarVisibility(false, true), b.visibleSidebars(narrow))
+        val flex = calc.calculate(980, 800, hinge = Hinge(390, 410, true))
+        assertEquals(SidebarVisibility(false, false), b.visibleSidebars(flex))
+        assertEquals(SidebarVisibility(true, true), b.visibleSidebars(wide))
+        assertFalse(b.keyBarExpanded)
+        var saved: Triple<Int, Int, Boolean>? = null
+        b.saveLayout = { l, r, keys -> saved = Triple(l, r, keys) }
+        b.leftSidebarWidthDp = 500
+        b.rightSidebarWidthDp = 100
+        b.keyBarExpanded = true
+        assertEquals(Triple(300, 240, true), saved)
+    }
+
+    @Test fun previewReleasesControlAndTabsAreLocal() {
+        control()
+        val id = snapshot.workspaces.single().workspaceId
+        val terminal = b.activeTab as TerminalTab
+        assertEquals(a, terminal.terminalId)
+        assertEquals(ComposerMode.TERMINAL_CONTROL, b.composerMode)
+        b.openTab(FilePreviewTab(id, "a.kt", 4))
+        assertTrue(sent.last() is Release)
+        assertFalse(b.input("no"))
+        assertNull(b.activeAgent)
+        assertNull(b.active.leaseId)
+        b.openTab(FilePreviewTab(id, "a.kt", 9))
+        assertEquals(2, b.openTabs.size)
+        assertEquals(9, (b.activeTab as FilePreviewTab).highlightLine)
+        b.openTab(DiffPreviewTab(id, "a.kt", false))
+        b.openTab(DiffPreviewTab(id, "a.kt", true))
+        assertEquals(4, b.openTabs.size)
+        b.selectTab(terminal.key)
+        assertTrue(b.terminalVisible)
+        assertFalse(b.writable)
+        assertEquals(ComposerMode.AGENT_CHAT, b.composerMode)
+        b.closeTab(terminal.key)
+        assertTrue(b.activeTab is DiffPreviewTab)
+        assertTrue(sent.all { it is Subscribe || it is Unsubscribe || it is Acquire || it is Release })
+    }
+
+    @Test fun stageLimitAndSplitActivation() {
+        observe()
+        b.open(other, true)
+        assertEquals(other, (b.activeTab as TerminalTab).terminalId)
+        b.select(PaneSlot.LEFT)
+        assertEquals(a, (b.activeTab as TerminalTab).terminalId)
+        val workspace = snapshot.workspaces.single().workspaceId
+        repeat(6) { b.openTab(FilePreviewTab(workspace, "$it.kt")) }
+        b.selectTab(b.openTabs.first().key)
+        b.openTab(FilePreviewTab(workspace, "last.kt"))
+        assertEquals(8, b.openTabs.size)
+        assertEquals(a, b.openTabs.filterIsInstance<TerminalTab>().single().terminalId)
+        assertNull(b.rightPane.terminalId)
+        b.merge(snapshot.copy(workspaces = emptyList()), tag)
+        assertTrue(b.openTabs.isEmpty())
+        assertNull(b.activeTabKey)
+    }
+
+    @Test fun composerFallbackAndLateLease() {
+        observe()
+        assertEquals(ComposerMode.AGENT_CHAT, b.composerMode)
+        b.setComposerMode(ComposerMode.TERMINAL_CONTROL)
+        val acquire = sent.last() as Acquire
+        b.openTab(DiffPreviewTab(snapshot.workspaces.single().workspaceId, "a", false))
+        b.reply(acquire, Ack(acquire.rid, acquire.sid, "late"))
+        assertFalse(b.writable)
+        assertTrue(sent.last() is Release)
+        b.merge(snapshot.copy(agents = emptyList()), tag)
+        b.open(a)
+        assertEquals(ComposerMode.TERMINAL_DIRECT, b.composerMode)
+    }
+
+    @Test fun inspectorFollowsTerminalAndRespectsManualSelection() = runBlocking {
+        val client = BridgeRestClient("https://example.invalid", "A".repeat(43) + "=")
+        val explorer = ExplorerController(b, client, this) { fail("Unexpected 401") }
+        b.stageChanged = explorer::sync
+        val first = snapshot.workspaces.single()
+        val second = WorkspaceV1("second", first.label, listOf(TabV1("tab", "tab",
+            PanelNode("panel", listOf(Binding("binding", "other"))))))
+        val data = snapshot.copy(workspaces = listOf(first, second))
+        b.baseline(hello, data, tag)
+        b.restore()
+        b.open("other")
+        assertEquals("second", explorer.activeWorkspaceId)
+        explorer.selectWorkspace(first.workspaceId)
+        b.merge(data, tag)
+        assertEquals(first.workspaceId, explorer.activeWorkspaceId)
+        explorer.selectWorkspace("missing")
+        assertEquals(first.workspaceId, explorer.activeWorkspaceId)
+        b.open(a)
+        b.open("other")
+        assertEquals("second", explorer.activeWorkspaceId)
+        explorer.searchQuery = "private"
+        b.merge(snapshot, tag)
+        assertEquals(first.workspaceId, explorer.activeWorkspaceId)
+        assertTrue(explorer.searchQuery.isEmpty())
+        b.invalidate(ConnectionState.OFFLINE)
+        assertNull(explorer.activeWorkspaceId)
+    }
+
+    @Test fun explorerLoadsAndClearsStaleWork() = runBlocking {
+        val leaf = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        MockWebServer().use { server ->
+            server.useHttps(HandshakeCertificates.Builder().heldCertificate(leaf).build().sslSocketFactory(), false)
+            server.start()
+            val rest = BridgeRestClient(server.url("/").toString().dropLast(1),
+                CertificatePinner.pin(leaf.certificate).substringAfter("/"),
+                PairedDevice("device", "A".repeat(43), listOf(DeviceScope.read), "2030-01-01T00:00:00Z"))
+            val explorer = ExplorerController(b, rest, this) { fail("Unexpected 401") }
+            b.stageChanged = explorer::sync
+            fun enqueue(key: String, delayMs: Long = 0) {
+                server.enqueue(MockResponse().setBody("""{"requestId":"1","data":${explorerFixture[key]}}""")
+                    .setBodyDelay(delayMs, TimeUnit.MILLISECONDS))
+            }
+            suspend fun waitUntil(done: () -> Boolean) = withTimeout(3000) { while (!done()) delay(10) }
+            observe()
+            val id = snapshot.workspaces.single().workspaceId
+            assertEquals(id, explorer.activeWorkspaceId)
+            val dir = DirectoryKey(id, "src")
+            enqueue("files")
+            explorer.toggleDirectory("src")
+            waitUntil { !explorer.directoryLoading(dir) }
+            assertEquals("main.ts", explorer.directories[dir]!!.entries.single().name)
+            explorer.toggleDirectory("src")
+            assertFalse(explorer.expandedDirs.containsKey(dir))
+            explorer.toggleDirectory("src")
+            assertEquals(1, server.requestCount)
+            enqueue("search")
+            explorer.searchQuery = "port"
+            explorer.search()
+            waitUntil { !explorer.searchLoading }
+            val group = explorer.searchResult!!.groups.single()
+            enqueue("file")
+            explorer.openFile(group.path, group.matches.single().line)
+            waitUntil { !explorer.previewLoading }
+            assertEquals("ts", explorer.fileContent!!.language)
+            assertEquals(1, (b.activeTab as FilePreviewTab).highlightLine)
+            enqueue("gitStatus")
+            b.openRightSidebar(InspectorTab.GIT, true)
+            waitUntil { !explorer.gitLoading }
+            val change = explorer.gitStatus!!.unstaged.single()
+            enqueue("gitDiff")
+            explorer.openDiff(change.path, change.staged)
+            waitUntil { !explorer.previewLoading }
+            assertFalse(explorer.gitDiff!!.binary)
+            assertNull(explorer.fileContent)
+            server.enqueue(MockResponse().setResponseCode(403))
+            explorer.refreshGit()
+            waitUntil { !explorer.gitLoading }
+            assertTrue(explorer.gitError!!.contains("403"))
+            enqueue("gitDiff", 150)
+            explorer.refreshPreview()
+            waitUntil { server.requestCount == 7 }
+            b.invalidate(ConnectionState.OFFLINE)
+            delay(250)
+            assertNull(explorer.activeWorkspaceId)
+            assertNull(explorer.gitDiff)
+            assertNull(explorer.gitStatus)
+            assertNull(explorer.searchResult)
+            assertTrue(explorer.directories.isEmpty())
+            assertFalse(explorer.previewLoading)
+        }
+    }
+
     @Test fun exactCursor() {
         val sub = b.baseline(hello, snapshot, tag)
         assertEquals("9007199254740993", sub.after.sequence.value)

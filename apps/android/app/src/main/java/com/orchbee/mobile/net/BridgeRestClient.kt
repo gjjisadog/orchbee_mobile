@@ -5,6 +5,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.*
 import kotlinx.serialization.json.Json
 import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okio.BufferedSink
 import java.io.IOException
@@ -27,9 +28,11 @@ class BridgeRestClient(private val origin: String, pin: String?, private val dev
 
     private suspend inline fun <reified T> call(
         path: String, body: String? = null, delete: Boolean = false, match: String? = null,
-        key: UUID = UUID.randomUUID()
+        key: UUID = UUID.randomUUID(), query: Map<String, String> = emptyMap()
     ): T = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url("$origin/v1/$path").apply {
+        val url = "$origin/v1/$path".toHttpUrl().newBuilder()
+        for ((name, value) in query) url.addQueryParameter(name, value)
+        val request = Request.Builder().url(url.build()).apply {
             if (path != "health" && path != "pair") {
                 header("Authorization", "Bearer " + checkNotNull(device).token)
             }
@@ -74,6 +77,40 @@ class BridgeRestClient(private val origin: String, pin: String?, private val dev
     suspend fun agent(terminalId: String) = call<AgentV1>("agents/${id(terminalId)}")
     suspend fun read(terminalId: String, query: ReadAgentRequest = ReadAgentRequest()) =
         call<ReadAgent>("agents/${id(terminalId)}/read?lines=${query.lines}")
+
+    suspend fun listFiles(workspaceId: String, path: String = ""): FileListResponseV1 {
+        checkRelativePath(path, root = true)
+        return call<FileListResponseV1>("workspaces/${id(workspaceId)}/files", query = mapOf("path" to path))
+            .also { check(it.workspaceId == workspaceId && it.path == path) }
+    }
+
+    suspend fun readFile(workspaceId: String, path: String, maxBytes: Int = 262144): FileContentResponseV1 {
+        checkRelativePath(path)
+        require(maxBytes in 1..262144)
+        return call<FileContentResponseV1>("workspaces/${id(workspaceId)}/file",
+            query = mapOf("path" to path, "maxBytes" to maxBytes.toString()))
+            .also { check(it.workspaceId == workspaceId && it.path == path) }
+    }
+
+    suspend fun searchWorkspace(workspaceId: String, query: String, mode: String = "content",
+        caseSensitive: Boolean = false, regex: Boolean = false, limit: Int = 100): SearchResponseV1 {
+        require(query.length in 1..1024 && limit in 1..200 && (mode == "content" || mode == "filename"))
+        return call<SearchResponseV1>("workspaces/${id(workspaceId)}/search", query = mapOf(
+            "q" to query, "mode" to mode, "caseSensitive" to caseSensitive.toString(),
+            "regex" to regex.toString(), "limit" to limit.toString()))
+            .also { check(it.workspaceId == workspaceId && it.query == query && it.mode == mode) }
+    }
+
+    suspend fun gitStatus(workspaceId: String): GitStatusResponseV1 =
+        call<GitStatusResponseV1>("workspaces/${id(workspaceId)}/git/status")
+            .also { check(it.workspaceId == workspaceId) }
+
+    suspend fun gitDiff(workspaceId: String, path: String, staged: Boolean = false): GitDiffResponseV1 {
+        checkRelativePath(path)
+        return call<GitDiffResponseV1>("workspaces/${id(workspaceId)}/git/diff",
+            query = mapOf("path" to path, "staged" to staged.toString()))
+            .also { check(it.workspaceId == workspaceId && it.path == path && it.staged == staged) }
+    }
 
     suspend fun start(request: StartAgentRequest, match: String? = null, key: UUID = UUID.randomUUID()) =
         call<Started>("agents/start", Json.encodeToString(request), match = match, key = key)
