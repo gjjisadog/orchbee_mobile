@@ -9,6 +9,15 @@ const read = (path) =>
   readFileSync(new URL("../" + path, import.meta.url), "utf8").trim();
 for (const [name, schema] of Object.entries({
   snapshot: p.SnapshotV1,
+  "workspace-explorer": {
+    parse(value) {
+      p.FileListResponseV1.parse(value.files);
+      p.FileContentResponseV1.parse(value.file);
+      p.SearchResponseV1.parse(value.search);
+      p.GitStatusResponseV1.parse(value.gitStatus);
+      p.GitDiffResponseV1.parse(value.gitDiff);
+    },
+  },
   "pairing-qr": p.PairingQrV1,
   "ws-requests": p.RequestV1.array().nonempty(),
   "ws-pushes": p.PushV1.array().nonempty(),

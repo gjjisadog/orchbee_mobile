@@ -362,6 +362,7 @@ const workspace = z.object({
   label: z.string(),
   projectId: id.nullable(),
   primaryDirectoryId: id.nullable(),
+  terminalDirectory: z.string().optional(),
   automaticLabel: z.boolean().optional(),
 });
 const context = z.object({
@@ -387,7 +388,14 @@ export const UpstreamSnapshotV1 = z.object({
       protocolVersion: z.literal(1),
       ...session,
       navigation: z.object({
-        directories: z.array(z.object({ directoryId: id, workerId: id })),
+        directories: z.array(
+          z.object({
+            directoryId: id,
+            workerId: id,
+            path: z.string().optional(),
+            machine: z.string().optional(),
+          }),
+        ),
         projects: z.array(z.object({ projectId: id, label: z.string() })),
         workspaceOrder: z.array(id).optional(),
         workspaces: z.array(workspace),

@@ -1,0 +1,74 @@
+{
+  "files": {
+    "workspaceId": "00000000000000000000000000000003",
+    "truncated": false,
+    "path": "src",
+    "entries": [
+      {
+        "name": "main.ts",
+        "path": "src/main.ts",
+        "kind": "file",
+        "size": 16,
+        "gitStatus": "M"
+      }
+    ]
+  },
+  "file": {
+    "workspaceId": "00000000000000000000000000000003",
+    "truncated": false,
+    "path": "src/main.ts",
+    "binary": false,
+    "size": 16,
+    "text": "const port = 2;\n",
+    "lineCount": 1,
+    "language": "ts"
+  },
+  "search": {
+    "workspaceId": "00000000000000000000000000000003",
+    "truncated": false,
+    "query": "port",
+    "mode": "content",
+    "groups": [
+      {
+        "path": "src/main.ts",
+        "matches": [
+          {
+            "line": 1,
+            "column": 7,
+            "endColumn": 11,
+            "preview": "const port = 2;"
+          }
+        ]
+      }
+    ],
+    "totalMatches": 1
+  },
+  "gitStatus": {
+    "workspaceId": "00000000000000000000000000000003",
+    "truncated": false,
+    "isRepo": true,
+    "branch": "main",
+    "head": "abc1234",
+    "ahead": 0,
+    "behind": 0,
+    "staged": [],
+    "unstaged": [
+      {
+        "path": "src/main.ts",
+        "status": "M",
+        "staged": false,
+        "additions": 1,
+        "deletions": 1
+      }
+    ],
+    "untracked": []
+  },
+  "gitDiff": {
+    "workspaceId": "00000000000000000000000000000003",
+    "truncated": false,
+    "path": "src/main.ts",
+    "staged": false,
+    "binary": false,
+    "diff": "diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -1 +1 @@\n-const port = 1;\n+const port = 2;\n"
+  }
+}

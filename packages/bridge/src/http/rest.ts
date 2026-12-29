@@ -1,3 +1,5 @@
+import { explorer } from "../fs/explorer.js";
+import { workspaceRoot } from "../fs/sandbox.js";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import * as p from "@orchbee-mobile/protocol";
@@ -57,7 +59,16 @@ export async function rest(
     if (!path?.startsWith("/v1/")) bad();
     const read =
       method === "GET" && /^\/v1\/agents\/([a-f0-9]{32})\/read$/.exec(path);
-    if (query !== undefined && (!read || !/^lines=[1-9]\d{0,2}$/.test(query)))
+    const workspace =
+      method === "GET" &&
+      /^\/v1\/workspaces\/([^/]+)\/(files|file|search|git\/status|git\/diff)$/.exec(
+        path,
+      );
+    if (
+      !workspace &&
+      query !== undefined &&
+      (!read || !/^lines=[1-9]\d{0,2}$/.test(query))
+    )
       bad();
     if (
       method !== "POST" &&
@@ -86,6 +97,21 @@ export async function rest(
     }
     if (method === "GET") {
       auth.check(d, "read");
+      if (workspace) {
+        const workspaceId = workspace[1]!,
+          operation = workspace[2]!;
+        action = "workspace." + operation;
+        const snapshot = await client.getSnapshot();
+        if (snapshot.sessionId !== hub.sessionId)
+          throw new BridgeError("UPSTREAM_UNAVAILABLE");
+        auth.check(d, "read");
+        return explorer(
+          workspaceRoot(snapshot, workspaceId),
+          workspaceId,
+          operation,
+          query,
+        );
+      }
       if (path === "/v1/snapshot") {
         action = "snapshot";
         const s = await hub.getConsistentSnapshot();
